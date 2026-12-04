@@ -1,9 +1,14 @@
 package com.aqualunatic.player.ui.screens
 
+import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,12 +16,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -24,11 +31,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.aqualunatic.player.model.FolderInfo
 import com.aqualunatic.player.model.Track
+import com.aqualunatic.player.ui.AppSettings
+import com.aqualunatic.player.ui.AppTab
+import com.aqualunatic.player.ui.GlassLevel
 import com.aqualunatic.player.ui.PlayerUiState
-import com.aqualunatic.player.ui.components.AppleRed
-import com.aqualunatic.player.ui.components.AquaAccent
 import com.aqualunatic.player.ui.components.LiquidGlassSurface
+import com.aqualunatic.player.ui.components.LocalAquaColors
 import com.aqualunatic.player.ui.components.formatDuration
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -37,108 +47,786 @@ import dev.chrisbanes.haze.hazeSource
 fun LibraryScreen(
     state: PlayerUiState,
     hazeState: HazeState,
+    onTabSelect: (AppTab) -> Unit,
+    onToggleSearch: () -> Unit,
     onSearchChange: (String) -> Unit,
-    onTrackClick: (Track) -> Unit,
+    onPlayFromList: (Track, List<Track>, String) -> Unit,
     onMiniPlayerClick: () -> Unit,
     onPlayPauseClick: () -> Unit,
-    onNextClick: () -> Unit
+    onNextClick: () -> Unit,
+    onPrevClick: () -> Unit,
+    onToggleFavorite: (Long) -> Unit,
+    onAddFolderToPlaylist: (String, List<Track>) -> Unit,
+    onDeletePlaylist: (String) -> Unit,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
+    val theme = LocalAquaColors.current
+    var menuExpanded by remember { mutableStateOf(false) }
+    var folderDialogTarget by remember { mutableStateOf<FolderInfo?>(null) }
+    var selectedGroupTitle by remember { mutableStateOf<String?>(null) }
+    var selectedGroupTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+
+    val bottomPadding = if (state.currentTrack != null) 186.dp else 104.dp
+
     Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().hazeSource(hazeState),
-            contentPadding = PaddingValues(top = 12.dp, bottom = if (state.currentTrack != null) 124.dp else 32.dp)
-        ) {
-            item {
-                Column(modifier = Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
-                    Text("AQUALUNATIC", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AquaAccent, letterSpacing = 2.sp)
-                    Spacer(Modifier.height(4.dp))
-                    Text("Медиатека", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Color.White, letterSpacing = (-0.5).sp)
-                    Spacer(Modifier.height(14.dp))
-                    LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().height(46.dp), RoundedCornerShape(16.dp), clear = true) {
-                        Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Search, null, tint = Color.White.copy(0.65f), modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Box(Modifier.weight(1f)) {
-                                if (state.searchQuery.isEmpty()) Text("Треки, артисты, альбомы", color = Color.White.copy(0.5f), fontSize = 15.sp)
-                                BasicTextField(
-                                    value = state.searchQuery,
-                                    onValueChange = onSearchChange,
-                                    singleLine = true,
-                                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                                    cursorBrush = SolidColor(AppleRed),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
+        // Основной контент с плавным переключением вкладок
+        AnimatedContent(
+            targetState = state.activeTab,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "tabs",
+            modifier = Modifier.fillMaxSize().hazeSource(hazeState)
+        ) { tab ->
+            if (selectedGroupTitle != null) {
+                TrackListPage(
+                    title = selectedGroupTitle!!,
+                    subtitle = "${selectedGroupTracks.size} треков",
+                    tracks = selectedGroupTracks,
+                    currentId = state.currentTrack?.id,
+                    favoriteIds = state.favoriteIds,
+                    bottomPadding = bottomPadding,
+                    onBack = { selectedGroupTitle = null },
+                    onTrackClick = { onPlayFromList(it, selectedGroupTracks, selectedGroupTitle!!) },
+                    onToggleFavorite = onToggleFavorite
+                )
+            } else {
+                when (tab) {
+                    AppTab.QUEUE -> TrackListPage(
+                        title = state.queueTitle,
+                        subtitle = "${state.filteredQueue.size} треков",
+                        tracks = state.filteredQueue,
+                        currentId = state.currentTrack?.id,
+                        favoriteIds = state.favoriteIds,
+                        bottomPadding = bottomPadding,
+                        onBack = null,
+                        onTrackClick = { onPlayFromList(it, state.queueTracks, state.queueTitle) },
+                        onToggleFavorite = onToggleFavorite
+                    )
+
+                    AppTab.PLAYLISTS -> PlaylistsPage(
+                        state = state,
+                        hazeState = hazeState,
+                        bottomPadding = bottomPadding,
+                        onOpenGroup = { title, list ->
+                            selectedGroupTitle = title
+                            selectedGroupTracks = list
+                        },
+                        onDeletePlaylist = onDeletePlaylist
+                    )
+
+                    AppTab.ARTISTS -> GroupListPage(
+                        title = "Артисты",
+                        groups = state.artists,
+                        bottomPadding = bottomPadding,
+                        onOpenGroup = { title, list ->
+                            selectedGroupTitle = title
+                            selectedGroupTracks = list
                         }
-                    }
-                    Spacer(Modifier.height(10.dp))
+                    )
+
+                    AppTab.ALBUMS -> AlbumsGridPage(
+                        albums = state.albums,
+                        bottomPadding = bottomPadding,
+                        onOpenAlbum = { title, list ->
+                            selectedGroupTitle = title
+                            selectedGroupTracks = list
+                        }
+                    )
+
+                    AppTab.EXPLORER -> ExplorerPage(
+                        folders = state.folders,
+                        hazeState = hazeState,
+                        bottomPadding = bottomPadding,
+                        onOpenFolder = { f ->
+                            selectedGroupTitle = f.name
+                            selectedGroupTracks = f.tracks
+                        },
+                        onAddToPlaylist = { folderDialogTarget = it }
+                    )
+
+                    AppTab.SETTINGS -> SettingsPage(
+                        settings = state.settings,
+                        hazeState = hazeState,
+                        bottomPadding = bottomPadding,
+                        onUpdateSettings = onUpdateSettings
+                    )
                 }
             }
-            if (state.filteredTracks.isEmpty() && !state.isLoading) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
-                        Text("Локальные треки не найдены", color = Color.White.copy(0.65f))
+        }
+
+        // Плавающая панель поиска поверх интерфейса
+        AnimatedVisibility(
+            visible = state.searchVisible,
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            LiquidGlassSurface(
+                hazeState = hazeState,
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.fillMaxWidth().height(54.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Search, null, tint = theme.accent, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Box(Modifier.weight(1f)) {
+                        if (state.searchQuery.isEmpty()) {
+                            Text("Поиск по текущей очереди...", color = theme.textSecondary, fontSize = 15.sp)
+                        }
+                        BasicTextField(
+                            value = state.searchQuery,
+                            onValueChange = onSearchChange,
+                            singleLine = true,
+                            textStyle = TextStyle(color = theme.textPrimary, fontSize = 15.sp),
+                            cursorBrush = SolidColor(theme.accent),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
-                }
-            } else {
-                items(state.filteredTracks, key = { it.id }) { track ->
-                    val active = state.currentTrack?.id == track.id
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onTrackClick(track) }.padding(horizontal = 20.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(0.08f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(0.45f))
-                            AsyncImage(model = track.albumArtUri, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                            if (active) {
-                                Box(Modifier.fillMaxSize().background(Color.Black.copy(0.45f)), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.GraphicEq, null, tint = AppleRed)
-                                }
-                            }
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(track.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = if (active) AppleRed else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${track.artist} • ${formatDuration(track.durationMs)}", fontSize = 14.sp, color = Color.White.copy(0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                    IconButton(onClick = onToggleSearch) {
+                        Icon(Icons.Rounded.Close, null, tint = theme.textSecondary)
                     }
                 }
             }
         }
 
-        state.currentTrack?.let { current ->
+        // Всплывающее меню справа над круглой кнопкой
+        AnimatedVisibility(
+            visible = menuExpanded,
+            enter = fadeIn() + scaleIn(initialScale = 0.85f),
+            exit = fadeOut() + scaleOut(targetScale = 0.85f),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = 84.dp)
+        ) {
             LiquidGlassSurface(
                 hazeState = hazeState,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp).fillMaxWidth().height(70.dp).clickable(onClick = onMiniPlayerClick)
+                shape = RoundedCornerShape(26.dp),
+                modifier = Modifier.width(230.dp)
             ) {
-                Row(
-                    Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Box(Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(0.12f)), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(0.6f))
-                            AsyncImage(model = current.albumArtUri, contentDescription = current.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                Column(Modifier.padding(10.dp)) {
+                    MenuRow(Icons.Rounded.Settings, "Настройки", state.activeTab == AppTab.SETTINGS) {
+                        selectedGroupTitle = null; onTabSelect(AppTab.SETTINGS); menuExpanded = false
+                    }
+                    MenuRow(Icons.Rounded.FolderOpen, "Проводник", state.activeTab == AppTab.EXPLORER) {
+                        selectedGroupTitle = null; onTabSelect(AppTab.EXPLORER); menuExpanded = false
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
+                        color = theme.textSecondary.copy(alpha = 0.18f)
+                    )
+                    MenuRow(Icons.Rounded.Person, "Артисты", state.activeTab == AppTab.ARTISTS) {
+                        selectedGroupTitle = null; onTabSelect(AppTab.ARTISTS); menuExpanded = false
+                    }
+                    MenuRow(Icons.Rounded.Album, "Альбомы", state.activeTab == AppTab.ALBUMS) {
+                        selectedGroupTitle = null; onTabSelect(AppTab.ALBUMS); menuExpanded = false
+                    }
+                }
+            }
+        }
+
+        // Нижний блок: Мини-плеер + Нижняя панель (Поиск + Плейлисты) + Кружок меню
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            state.currentTrack?.let { current ->
+                var swipeOffset by remember { mutableFloatStateOf(0f) }
+                LiquidGlassSurface(
+                    hazeState = hazeState,
+                    shape = RoundedCornerShape(34.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(68.dp)
+                        .pointerInput(current.id, state.settings.swipeGestures) {
+                            if (!state.settings.swipeGestures) return@pointerInput
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    if (swipeOffset < -90f) onNextClick() else if (swipeOffset > 90f) onPrevClick()
+                                    swipeOffset = 0f
+                                },
+                                onHorizontalDrag = { _, amount -> swipeOffset += amount }
+                            )
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(current.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(current.artist, fontSize = 13.sp, color = Color.White.copy(0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        .clickable(onClick = onMiniPlayerClick)
+                ) {
+                    Row(
+                        Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(
+                                Modifier.size(46.dp).clip(CircleShape).background(theme.cardFallback),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
+                                AsyncImage(
+                                    model = current.albumArtUri,
+                                    contentDescription = current.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    current.title,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp,
+                                    color = theme.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    current.artist,
+                                    fontSize = 13.sp,
+                                    color = theme.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onPlayPauseClick) {
+                                Icon(
+                                    if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    null,
+                                    tint = theme.textPrimary,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                            IconButton(onClick = onNextClick) {
+                                Icon(Icons.Rounded.SkipNext, null, tint = theme.textPrimary, modifier = Modifier.size(28.dp))
+                            }
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onPlayPauseClick, modifier = Modifier.size(42.dp).clip(CircleShape)) {
-                            Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(28.dp))
+                }
+            }
+
+            // Нижняя панель: слева капсула (Поиск + Плейлисты), справа отдельный кружок Меню
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LiquidGlassSurface(
+                    hazeState = hazeState,
+                    shape = RoundedCornerShape(32.dp),
+                    modifier = Modifier.weight(1f).height(58.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(24.dp))
+                                .clickable {
+                                    selectedGroupTitle = null
+                                    if (state.activeTab != AppTab.QUEUE) onTabSelect(AppTab.QUEUE)
+                                    onToggleSearch()
+                                },
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Search,
+                                null,
+                                tint = if (state.searchVisible) theme.accent else theme.textPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Поиск",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (state.searchVisible) theme.accent else theme.textPrimary
+                            )
                         }
-                        IconButton(onClick = onNextClick) {
-                            Icon(Icons.Rounded.SkipNext, null, tint = Color.White, modifier = Modifier.size(28.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(24.dp))
+                                .clickable {
+                                    selectedGroupTitle = null
+                                    onTabSelect(if (state.activeTab == AppTab.PLAYLISTS) AppTab.QUEUE else AppTab.PLAYLISTS)
+                                },
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.QueueMusic,
+                                null,
+                                tint = if (state.activeTab == AppTab.PLAYLISTS) theme.accent else theme.textPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Плейлисты",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (state.activeTab == AppTab.PLAYLISTS) theme.accent else theme.textPrimary
+                            )
                         }
+                    }
+                }
+
+                LiquidGlassSurface(
+                    hazeState = hazeState,
+                    shape = CircleShape,
+                    modifier = Modifier.size(58.dp).clickable { menuExpanded = !menuExpanded }
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (menuExpanded) Icons.Rounded.Close else Icons.Rounded.Menu,
+                            null,
+                            tint = if (menuExpanded) theme.accent else theme.textPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Диалог добавления папки в плейлист
+    folderDialogTarget?.let { folder ->
+        var newName by remember { mutableStateOf(folder.name) }
+        AlertDialog(
+            onDismissRequest = { folderDialogTarget = null },
+            title = { Text("Добавить папку в плейлист") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Папка «${folder.name}» (${folder.tracks.size} треков)")
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("Название плейлиста") },
+                        singleLine = true
+                    )
+                    state.playlists.forEach { pl ->
+                        TextButton(onClick = {
+                            onAddFolderToPlaylist(pl.name, folder.tracks)
+                            folderDialogTarget = null
+                        }) {
+                            Text("Добавить в «${pl.name}»")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onAddFolderToPlaylist(newName, folder.tracks)
+                    folderDialogTarget = null
+                }) { Text("Сохранить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { folderDialogTarget = null }) { Text("Отмена") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MenuRow(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+    val theme = LocalAquaColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = if (selected) theme.accent else theme.textPrimary, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(
+            label,
+            fontSize = 15.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) theme.accent else theme.textPrimary
+        )
+    }
+}
+
+@Composable
+private fun TrackListPage(
+    title: String,
+    subtitle: String,
+    tracks: List<Track>,
+    currentId: Long?,
+    favoriteIds: Set<Long>,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    onBack: (() -> Unit)?,
+    onTrackClick: (Track) -> Unit,
+    onToggleFavorite: (Long) -> Unit
+) {
+    val theme = LocalAquaColors.current
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)
+    ) {
+        item {
+            Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                if (onBack != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onBack).padding(vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Rounded.ArrowBackIosNew, null, tint = theme.accent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Назад", color = theme.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                } else {
+                    Text("AQUALUNATIC", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = theme.accent, letterSpacing = 2.sp)
+                    Spacer(Modifier.height(4.dp))
+                }
+                Text(title, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary, letterSpacing = (-0.5).sp)
+                Text(subtitle, fontSize = 14.sp, color = theme.textSecondary)
+            }
+        }
+        if (tracks.isEmpty()) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
+                    Text("Треки не найдены", color = theme.textSecondary)
+                }
+            }
+        } else {
+            items(tracks, key = { it.id }) { track ->
+                val active = currentId == track.id
+                val fav = track.id in favoriteIds
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onTrackClick(track) }.padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(theme.cardFallback),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
+                        AsyncImage(model = track.albumArtUri, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        if (active) {
+                            Box(Modifier.fillMaxSize().background(Color.Black.copy(0.45f)), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.GraphicEq, null, tint = theme.accent)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(track.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = if (active) theme.accent else theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${track.artist} • ${formatDuration(track.durationMs)}", fontSize = 13.sp, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { onToggleFavorite(track.id) }) {
+                        Icon(
+                            if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            null,
+                            tint = if (fav) theme.accent else theme.textSecondary.copy(alpha = 0.5f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistsPage(
+    state: PlayerUiState,
+    hazeState: HazeState,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    onOpenGroup: (String, List<Track>) -> Unit,
+    onDeletePlaylist: (String) -> Unit
+) {
+    val theme = LocalAquaColors.current
+    val favTracks = state.allTracks.filter { it.id in state.favoriteIds }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
+        item {
+            Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Text("Плейлисты", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
+            }
+        }
+        item {
+            PlaylistCard(hazeState, "Все треки", "${state.allTracks.size} треков", Icons.Rounded.LibraryMusic) {
+                onOpenGroup("Все треки", state.allTracks)
+            }
+            PlaylistCard(hazeState, "Избранное", "${favTracks.size} треков", Icons.Rounded.Favorite) {
+                onOpenGroup("Избранное", favTracks)
+            }
+        }
+        items(state.playlists, key = { it.id }) { pl ->
+            val tracks = state.allTracks.filter { it.id in pl.trackIds }
+            PlaylistCard(
+                hazeState = hazeState,
+                title = pl.name,
+                subtitle = "${tracks.size} треков",
+                icon = Icons.Rounded.QueueMusic,
+                onDelete = { onDeletePlaylist(pl.id) },
+                onClick = { onOpenGroup(pl.name, tracks) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistCard(
+    hazeState: HazeState,
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onDelete: (() -> Unit)? = null,
+    onClick: () -> Unit
+) {
+    val theme = LocalAquaColors.current
+    LiquidGlassSurface(
+        hazeState = hazeState,
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clickable(onClick = onClick)
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = theme.accent, modifier = Modifier.size(28.dp))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = theme.textPrimary)
+                Text(subtitle, fontSize = 13.sp, color = theme.textSecondary)
+            }
+            if (onDelete != null) {
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.DeleteOutline, null, tint = theme.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupListPage(
+    title: String,
+    groups: Map<String, List<Track>>,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    onOpenGroup: (String, List<Track>) -> Unit
+) {
+    val theme = LocalAquaColors.current
+    val keys = groups.keys.toList()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
+        item {
+            Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Text(title, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
+            }
+        }
+        items(keys) { key ->
+            val list = groups[key].orEmpty()
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { onOpenGroup(key, list) }.padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(46.dp).clip(CircleShape).background(theme.cardFallback), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Person, null, tint = theme.accent)
+                }
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(key, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = theme.textPrimary)
+                    Text("${list.size} треков", fontSize = 13.sp, color = theme.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumsGridPage(
+    albums: Map<String, List<Track>>,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    onOpenAlbum: (String, List<Track>) -> Unit
+) {
+    val theme = LocalAquaColors.current
+    val entries = albums.entries.toList()
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
+            Text("Альбомы", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomPadding),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            items(entries) { (albumName, tracks) ->
+                Column(Modifier.clickable { onOpenAlbum(albumName, tracks) }) {
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(theme.cardFallback),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Album, null, tint = theme.textSecondary, modifier = Modifier.size(44.dp))
+                        AsyncImage(model = tracks.firstOrNull()?.albumArtUri, contentDescription = albumName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(albumName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${tracks.size} треков", fontSize = 12.sp, color = theme.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExplorerPage(
+    folders: List<FolderInfo>,
+    hazeState: HazeState,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    onOpenFolder: (FolderInfo) -> Unit,
+    onAddToPlaylist: (FolderInfo) -> Unit
+) {
+    val theme = LocalAquaColors.current
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
+        item {
+            Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Text("Проводник", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
+                Text("Выберите папку для прослушивания или добавления в плейлист", fontSize = 13.sp, color = theme.textSecondary)
+            }
+        }
+        items(folders, key = { it.path }) { folder ->
+            LiquidGlassSurface(
+                hazeState = hazeState,
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clickable { onOpenFolder(folder) }
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Folder, null, tint = theme.accent, modifier = Modifier.size(30.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(folder.name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
+                        Text("${folder.tracks.size} треков • ${folder.path}", fontSize = 12.sp, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { onAddToPlaylist(folder) }) {
+                        Icon(Icons.Rounded.PlaylistAdd, "В плейлист", tint = theme.accent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsPage(
+    settings: AppSettings,
+    hazeState: HazeState,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
+) {
+    val theme = LocalAquaColors.current
+    val accents = listOf(0xFFFA2D48L, 0xFF64D2FFL, 0xFF30D158L, 0xFFBF5AF2L, 0xFFFF9F0AL)
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
+        item {
+            Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Text("Настройки", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
+            }
+        }
+        item {
+            // Тема оформления
+            LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
+                Column(Modifier.padding(18.dp)) {
+                    Text("Тема оформления", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        listOf(true to "Тёмная", false to "Светлая").forEach { (dark, label) ->
+                            val selected = settings.isDarkTheme == dark
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (selected) theme.accent else theme.textSecondary.copy(0.14f))
+                                    .clickable { onUpdateSettings { it.copy(isDarkTheme = dark) } }
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(label, color = if (selected) Color.White else theme.textPrimary, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3 положения Liquid Glass
+            LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
+                Column(Modifier.padding(18.dp)) {
+                    Text("Liquid Glass (прозрачность и блюр)", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassLevel.entries.forEach { level ->
+                            val selected = settings.glassLevel == level
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (selected) theme.accent else theme.textSecondary.copy(0.14f))
+                                    .clickable { onUpdateSettings { it.copy(glassLevel = level) } }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(level.label, fontSize = 12.sp, color = if (selected) Color.White else theme.textPrimary, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Цвет акцента
+            LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
+                Column(Modifier.padding(18.dp)) {
+                    Text("Цвет акцента", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        accents.forEach { hex ->
+                            val selected = settings.accentColorHex == hex
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hex))
+                                    .clickable { onUpdateSettings { it.copy(accentColorHex = hex) } },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Дополнительные переключатели
+            LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Динамический фон из обложки", fontWeight = FontWeight.Medium, color = theme.textPrimary)
+                            Text("Подстраивать градиент под текущий трек", fontSize = 12.sp, color = theme.textSecondary)
+                        }
+                        Switch(checked = settings.dynamicBackground, onCheckedChange = { v -> onUpdateSettings { it.copy(dynamicBackground = v) } })
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Жесты переключения треков", fontWeight = FontWeight.Medium, color = theme.textPrimary)
+                            Text("Свайп влево/вправо по обложке и мини-плееру", fontSize = 12.sp, color = theme.textSecondary)
+                        }
+                        Switch(checked = settings.swipeGestures, onCheckedChange = { v -> onUpdateSettings { it.copy(swipeGestures = v) } })
                     }
                 }
             }
