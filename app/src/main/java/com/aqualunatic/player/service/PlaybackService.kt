@@ -30,6 +30,15 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        session?.player?.run {
+            pause()
+            stop()
+        }
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         session?.run { player.release(); release() }
         session = null
