@@ -19,6 +19,7 @@ import com.aqualunatic.player.model.FolderInfo
 import com.aqualunatic.player.model.Playlist
 import com.aqualunatic.player.model.Track
 import com.aqualunatic.player.service.PlaybackService
+import com.aqualunatic.player.ui.components.ACCENT_MONOCHROME
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.Dispatchers
@@ -41,9 +42,9 @@ enum class AppTab {
 data class AppSettings(
     val isDarkTheme: Boolean = true,
     val glassLevel: GlassLevel = GlassLevel.STANDARD,
-    val accentColorHex: Long = 0xFFFA2D48,
-    val dynamicBackground: Boolean = true,
-    val swipeGestures: Boolean = true
+    val accentColorHex: Long = ACCENT_MONOCHROME,
+    val dynamicBackground: Boolean = false,
+    val swipeGestures: Boolean = false
 )
 
 data class AmbientColors(
@@ -314,9 +315,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadSettings() = AppSettings(
         isDarkTheme = prefs.getBoolean("dark_theme", true),
         glassLevel = runCatching { GlassLevel.valueOf(prefs.getString("glass_level", GlassLevel.STANDARD.name)!!) }.getOrDefault(GlassLevel.STANDARD),
-        accentColorHex = prefs.getLong("accent_hex", 0xFFFA2D48),
-        dynamicBackground = prefs.getBoolean("dynamic_bg", true),
-        swipeGestures = prefs.getBoolean("swipe_gestures", true)
+        accentColorHex = prefs.getLong("accent_hex", ACCENT_MONOCHROME),
+        dynamicBackground = prefs.getBoolean("dynamic_bg", false),
+        swipeGestures = prefs.getBoolean("swipe_gestures", false)
     )
 
     private fun loadFavorites(): Set<Long> =
