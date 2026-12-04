@@ -32,8 +32,8 @@ import com.aqualunatic.player.ui.AppSettings
 import com.aqualunatic.player.ui.GlassLevel
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.glass.GlassStyle
+import dev.chrisbanes.haze.glass.hazeGlass
 
 const val ACCENT_MONOCHROME = -1L
 
@@ -50,8 +50,8 @@ data class AqualunaticColors(
 val LocalAquaColors = compositionLocalOf {
     AqualunaticColors(
         isDark = true,
-        accent = Color(0xFFFA2D48),
-        onAccent = Color.White,
+        accent = Color.White,
+        onAccent = Color(0xFF101218),
         background = Color(0xFF07080D),
         textPrimary = Color.White,
         textSecondary = Color.White.copy(alpha = 0.7f),
@@ -85,7 +85,7 @@ fun ProvideAqualunaticTheme(
         background = if (isDark) Color(0xFF07080D) else Color(0xFFF7F8FC),
         textPrimary = if (isDark) Color.White else Color(0xFF101218),
         textSecondary = if (isDark) Color.White.copy(alpha = 0.68f) else Color(0xFF101218).copy(alpha = 0.62f),
-        cardFallback = if (isDark) Color(0xFF161822) else Color.White.copy(alpha = 0.85f)
+        cardFallback = if (isDark) Color(0xFF161822) else Color.White.copy(alpha = 0.88f)
     )
     CompositionLocalProvider(
         LocalAquaColors provides colors,
@@ -115,22 +115,23 @@ fun LiquidAmbientBackground(
 ) {
     val theme = LocalAquaColors.current
     val baseBg = theme.background
-    val rawTop = if (dynamicEnabled) colors.secondary else theme.accent
-    val topTintTarget = if (theme.isDark) rawTop else lerp(rawTop, Color.White, 0.45f)
-    val topTint by animateColorAsState(topTintTarget, tween(700), label = "topTint")
-    val tintAlpha = if (theme.isDark) 0.16f else 0.14f
+    val lightFallbackTop = Color(0xFFE4EDFF)
+    val topTarget = when {
+        theme.isDark && dynamicEnabled -> colors.primary.copy(alpha = 0.18f)
+        theme.isDark && !dynamicEnabled -> theme.accent.copy(alpha = 0.10f)
+        !theme.isDark && dynamicEnabled -> lerp(colors.secondary, Color.White, 0.72f)
+        else -> lightFallbackTop
+    }
+    val topColor by animateColorAsState(topTarget, tween(650), label = "topTint")
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(topTint.copy(alpha = tintAlpha), baseBg, baseBg)
-                )
-            )
+            .background(Brush.verticalGradient(colors = listOf(topColor, baseBg, baseBg)))
     )
 }
 
+// Настоящий рефракционный Liquid Glass (hazeGlass)
 @Composable
 fun LiquidGlassSurface(
     hazeState: HazeState,
@@ -144,42 +145,34 @@ fun LiquidGlassSurface(
     val settings = LocalAppSettings.current
     val level = if (forceClear) GlassLevel.TRANSPARENT else settings.glassLevel
 
-    val blurDp = when (level) {
-        GlassLevel.TRANSPARENT -> 14.dp
-        GlassLevel.STANDARD -> 24.dp
-        GlassLevel.FROSTED -> 34.dp
+    val tintColor = when {
+        theme.isDark && level == GlassLevel.TRANSPARENT -> Color(0xFF10131C).copy(alpha = 0.16f)
+        theme.isDark && level == GlassLevel.STANDARD -> Color(0xFF141824).copy(alpha = 0.36f)
+        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF121520).copy(alpha = 0.62f)
+        !theme.isDark && level == GlassLevel.TRANSPARENT -> Color.White.copy(alpha = 0.25f)
+        !theme.isDark && level == GlassLevel.STANDARD -> Color.White.copy(alpha = 0.48f)
+        else -> Color.White.copy(alpha = 0.74f)
     }
 
-    val baseAlpha = when {
-        theme.isDark && level == GlassLevel.TRANSPARENT -> 0.14f
-        theme.isDark && level == GlassLevel.STANDARD -> 0.30f
-        theme.isDark && level == GlassLevel.FROSTED -> 0.54f
-        !theme.isDark && level == GlassLevel.TRANSPARENT -> 0.24f
-        !theme.isDark && level == GlassLevel.STANDARD -> 0.46f
-        else -> 0.72f
+    val bgColor = when {
+        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF0E1018).copy(alpha = 0.35f)
+        !theme.isDark && level == GlassLevel.FROSTED -> Color.White.copy(alpha = 0.40f)
+        else -> Color.Transparent
     }
 
-    val glassFill = if (theme.isDark) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.12f),
-                Color(0xFF141824).copy(alpha = baseAlpha),
-                Color(0xFF0E111A).copy(alpha = baseAlpha)
-            )
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = (baseAlpha + 0.20f).coerceAtMost(0.92f)),
-                Color(0xFFF6F8FC).copy(alpha = baseAlpha)
-            )
-        )
+    val baseStyle = if (level == GlassLevel.TRANSPARENT) GlassStyle.clear else GlassStyle.regular
+    val glassStyle = remember(shape, tintColor, bgColor, theme.isDark, level) {
+        baseStyle.then {
+            shape(shape)
+            tint(tintColor)
+            backgroundColor(bgColor)
+            edgeShadow(Color.Transparent)
+            specularIntensity(if (theme.isDark) 0.55f else 0.80f)
+        }
     }
-
-    val blurStyle = remember(blurDp) { HazeBlurStyle { blurRadius(blurDp) } }
 
     val borderBrush = if (theme.isDark) {
-        Brush.linearGradient(listOf(Color.White.copy(0.46f), Color.White.copy(0.10f), Color.White.copy(0.24f)))
+        Brush.linearGradient(listOf(Color.White.copy(0.42f), Color.White.copy(0.08f), Color.White.copy(0.22f)))
     } else {
         Brush.linearGradient(listOf(Color.White, Color.Black.copy(0.08f), Color.White.copy(0.85f)))
     }
@@ -187,9 +180,8 @@ fun LiquidGlassSurface(
     Box(
         modifier = modifier
             .clip(shape)
-            .hazeBlur(input = HazeInput.Sources(hazeState), style = blurStyle)
-            .background(glassFill)
-            .then(if (showBorder) Modifier.border(0.9.dp, borderBrush, shape) else Modifier),
+            .hazeGlass(input = HazeInput.Sources(hazeState), style = glassStyle)
+            .then(if (showBorder) Modifier.border(0.8.dp, borderBrush, shape) else Modifier),
         content = content
     )
 }
@@ -201,7 +193,7 @@ fun GlassCard(
     content: @Composable BoxScope.() -> Unit
 ) {
     val theme = LocalAquaColors.current
-    val fill = if (theme.isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.72f)
+    val fill = if (theme.isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.78f)
     val border = if (theme.isDark) {
         Brush.linearGradient(listOf(Color.White.copy(0.22f), Color.White.copy(0.05f)))
     } else {
