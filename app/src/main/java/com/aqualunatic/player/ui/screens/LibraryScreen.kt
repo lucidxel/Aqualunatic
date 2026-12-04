@@ -3,7 +3,6 @@ package com.aqualunatic.player.ui.screens
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -66,6 +65,7 @@ import kotlin.math.roundToInt
 fun LibraryScreen(
     state: PlayerUiState,
     hazeState: HazeState,
+    modifier: Modifier = Modifier,
     onTabSelect: (AppTab) -> Unit,
     onToggleSearch: () -> Unit,
     onSearchChange: (String) -> Unit,
@@ -95,10 +95,12 @@ fun LibraryScreen(
         else -> 104.dp
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = state.activeTab,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            transitionSpec = {
+                (fadeIn() + scaleIn(initialScale = 0.97f)) togetherWith (fadeOut() + scaleOut(targetScale = 0.97f))
+            },
             label = "tabs",
             modifier = Modifier.fillMaxSize().hazeSource(hazeState)
         ) { tab ->
@@ -139,13 +141,14 @@ fun LibraryScreen(
         AnimatedVisibility(
             visible = menuExpanded,
             enter = fadeIn() + scaleIn(
-                initialScale = 0.65f,
+                initialScale = 0.55f,
                 transformOrigin = TransformOrigin(0.92f, 1f),
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow)
             ),
             exit = fadeOut() + scaleOut(
-                targetScale = 0.65f,
-                transformOrigin = TransformOrigin(0.92f, 1f)
+                targetScale = 0.55f,
+                transformOrigin = TransformOrigin(0.92f, 1f),
+                animationSpec = spring(stiffness = Spring.StiffnessMedium)
             ),
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 84.dp)
         ) {
@@ -176,77 +179,75 @@ fun LibraryScreen(
                 var dragX by remember { mutableFloatStateOf(0f) }
                 var verticalActive by remember { mutableStateOf(false) }
 
-                val miniFraction by animateFloatAsState(
-                    targetValue = if (menuExpanded) 0.36f else 1f,
-                    animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
-                    label = "miniShrink"
+                // Плавное уменьшение мини-плеера на GPU без перерисовки разметки
+                val miniScale by animateFloatAsState(
+                    targetValue = if (menuExpanded) 0.52f else 1f,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+                    label = "miniScale"
                 )
-                val miniHeight by animateDpAsState(
-                    targetValue = if (menuExpanded) 50.dp else 68.dp,
-                    animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
-                    label = "miniHeight"
+                val miniAlpha by animateFloatAsState(
+                    targetValue = if (menuExpanded) 0.65f else 1f,
+                    label = "miniAlpha"
                 )
 
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    LiquidGlassSurface(
-                        hazeState = hazeState,
-                        shape = RoundedCornerShape(34.dp),
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .fillMaxWidth(miniFraction)
-                            .height(miniHeight)
-                            .pointerInput(current.id, state.settings.swipeGestures, menuExpanded) {
-                                if (menuExpanded) return@pointerInput
-                                val velocityTracker = VelocityTracker()
-                                detectDragGestures(
-                                    onDragStart = { velocityTracker.resetTracking() },
-                                    onDragEnd = {
-                                        val velY = velocityTracker.calculateVelocity().y
-                                        if (verticalActive) onMiniPlayerDragEnd(velY)
-                                        else if (state.settings.swipeGestures && abs(dragX) > 75f) {
-                                            if (dragX < 0f) onNextClick() else onPrevClick()
-                                        }
-                                        dragX = 0f; verticalActive = false
-                                    },
-                                    onDragCancel = {
-                                        if (verticalActive) onMiniPlayerDragEnd(0f)
-                                        dragX = 0f; verticalActive = false
-                                    },
-                                    onDrag = { change, amount ->
-                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                        if (!verticalActive && abs(amount.y) > abs(amount.x) && amount.y < 0f) verticalActive = true
-                                        if (verticalActive) onMiniPlayerDragDelta(amount.y) else dragX += amount.x
+                LiquidGlassSurface(
+                    hazeState = hazeState,
+                    shape = RoundedCornerShape(34.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(68.dp)
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 1f)
+                            scaleX = miniScale
+                            scaleY = miniScale
+                            alpha = miniAlpha
+                        }
+                        .pointerInput(current.id, state.settings.swipeGestures, menuExpanded) {
+                            if (menuExpanded) return@pointerInput
+                            val velocityTracker = VelocityTracker()
+                            detectDragGestures(
+                                onDragStart = { velocityTracker.resetTracking() },
+                                onDragEnd = {
+                                    val velY = velocityTracker.calculateVelocity().y
+                                    if (verticalActive) onMiniPlayerDragEnd(velY)
+                                    else if (state.settings.swipeGestures && abs(dragX) > 75f) {
+                                        if (dragX < 0f) onNextClick() else onPrevClick()
                                     }
-                                )
+                                    dragX = 0f; verticalActive = false
+                                },
+                                onDragCancel = {
+                                    if (verticalActive) onMiniPlayerDragEnd(0f)
+                                    dragX = 0f; verticalActive = false
+                                },
+                                onDrag = { change, amount ->
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    if (!verticalActive && abs(amount.y) > abs(amount.x) && amount.y < 0f) verticalActive = true
+                                    if (verticalActive) onMiniPlayerDragDelta(amount.y) else dragX += amount.x
+                                }
+                            )
+                        }
+                        .bounceClick(0.97f) {
+                            if (menuExpanded) menuExpanded = false else onMiniPlayerClick()
+                        }
+                ) {
+                    Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(Modifier.size(46.dp).clip(CircleShape).background(theme.cardFallback), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
+                                AsyncImage(model = current.albumArtUri, contentDescription = current.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             }
-                            .bounceClick(0.97f) {
-                                if (menuExpanded) menuExpanded = false
-                                onMiniPlayerClick()
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(current.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(current.artist, fontSize = 13.sp, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                    ) {
-                        Row(Modifier.fillMaxSize().padding(horizontal = if (menuExpanded) 8.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Box(Modifier.size(if (menuExpanded) 36.dp else 46.dp).clip(CircleShape).background(theme.cardFallback), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
-                                    AsyncImage(model = current.albumArtUri, contentDescription = current.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                }
-                                if (!menuExpanded) {
-                                    Spacer(Modifier.width(12.dp))
-                                    Column {
-                                        Text(current.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(current.artist, fontSize = 13.sp, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onPlayPauseClick) {
+                                Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = theme.textPrimary, modifier = Modifier.size(28.dp))
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = onPlayPauseClick) {
-                                    Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = theme.textPrimary, modifier = Modifier.size(if (menuExpanded) 22.dp else 28.dp))
-                                }
-                                if (!menuExpanded) {
-                                    IconButton(onClick = onNextClick) {
-                                        Icon(Icons.Rounded.SkipNext, null, tint = theme.textPrimary, modifier = Modifier.size(28.dp))
-                                    }
-                                }
+                            IconButton(onClick = onNextClick) {
+                                Icon(Icons.Rounded.SkipNext, null, tint = theme.textPrimary, modifier = Modifier.size(28.dp))
                             }
                         }
                     }
@@ -255,8 +256,10 @@ fun LibraryScreen(
 
             AnimatedVisibility(
                 visible = state.searchVisible,
-                enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()
+                enter = expandVertically(spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow), expandFrom = Alignment.Bottom) +
+                    scaleIn(initialScale = 0.94f, transformOrigin = TransformOrigin(0.5f, 1f)) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Bottom) +
+                    scaleOut(targetScale = 0.94f, transformOrigin = TransformOrigin(0.5f, 1f)) + fadeOut()
             ) {
                 LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().height(54.dp), RoundedCornerShape(28.dp)) {
                     Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -287,7 +290,7 @@ fun LibraryScreen(
 
                 LaunchedEffect(targetIndex) {
                     if (!isDraggingPill) {
-                        dropletPos.animateTo(targetIndex, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
+                        dropletPos.animateTo(targetIndex, spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMediumLow))
                     }
                 }
 
@@ -312,7 +315,7 @@ fun LibraryScreen(
                                         else -> 0f
                                     }
                                     scope.launch {
-                                        dropletPos.animateTo(snapTo, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
+                                        dropletPos.animateTo(snapTo, spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMediumLow))
                                     }
                                     selectedGroupTitle = null
                                     onTabSelect(if (snapTo == 1f) AppTab.PLAYLISTS else AppTab.QUEUE)
@@ -332,14 +335,14 @@ fun LibraryScreen(
                         val halfWidthPx = (pillWidthPx - 10f) / 2f
                         val dropletFill = if (theme.isDark) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.80f)
                         val dropletBorder = Brush.linearGradient(listOf(Color.White.copy(0.65f), Color.White.copy(0.12f)))
-                        val stretch = if (isDraggingPill) 1.06f else 1f
+                        val stretch by animateFloatAsState(if (isDraggingPill) 1.07f else 1f, spring(), label = "stretch")
 
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(0.5f)
                                 .offset { IntOffset((dropletPos.value * halfWidthPx).roundToInt(), 0) }
-                                .graphicsLayer { scaleX = stretch; scaleY = if (isDraggingPill) 0.96f else 1f }
+                                .graphicsLayer { scaleX = stretch; scaleY = if (isDraggingPill) 0.95f else 1f }
                                 .clip(RoundedCornerShape(26.dp))
                                 .background(dropletFill)
                                 .border(0.8.dp, dropletBorder, RoundedCornerShape(26.dp))
