@@ -18,7 +18,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import com.aqualunatic.player.ui.AmbientColors
 import com.aqualunatic.player.ui.AppSettings
@@ -122,7 +121,7 @@ fun LiquidAmbientBackground(
 fun LiquidGlassSurface(
     hazeState: HazeState,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(30.dp),
+    shape: RoundedCornerShape = RoundedCornerShape(30.dp),
     showBorder: Boolean = true,
     forceClear: Boolean = false,
     content: @Composable BoxScope.() -> Unit
