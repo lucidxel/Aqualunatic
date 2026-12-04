@@ -77,12 +77,12 @@ fun NowPlayingScreen(
 
     val artScale by animateFloatAsState(
         targetValue = if (state.isPlaying) 1f else 0.92f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "artScale"
     )
     val artCorner by animateDpAsState(
         targetValue = if (state.isPlaying) 0.dp else 22.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "artCorner"
     )
 
@@ -145,7 +145,7 @@ fun NowPlayingScreen(
                     .fillMaxWidth()
                     .aspectRatio(1.02f)
                     .graphicsLayer { scaleX = artScale; scaleY = artScale }
-                    .clip(RoundedCornerShape(artCorner))
+                    .clip(RoundedCornerShape(artCorner.coerceAtLeast(0.dp)))
                     .pointerInput(track.id, state.settings.swipeGestures) {
                         if (!state.settings.swipeGestures) return@pointerInput
                         detectHorizontalDragGestures(
