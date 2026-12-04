@@ -314,7 +314,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadPlaylists(): List<Playlist> {
         val raw = prefs.getString("playlists_v1", "") ?: ""
         if (raw.isBlank()) return emptyList()
-        return raw.split("\n").mapNotNull { line ->
+        return raw.lines().mapNotNull { line ->
             val parts = line.split("|")
             if (parts.size < 3) null else Playlist(
                 id = parts[0],
@@ -325,8 +325,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun savePlaylists(list: List<Playlist>) {
-        val serialized = list.joinToString("\n") { p ->
-            "${p.id}|${p.name.replace("\vert{}", " ")}\vert{}${p.trackIds.joinToString(",")}"
+        val serialized = list.joinToString(System.lineSeparator()) { p ->
+            "${p.id}|${p.name.replace("|", " ")}|${p.trackIds.joinToString(",")}"
         }
         prefs.edit().putString("playlists_v1", serialized).apply()
     }
