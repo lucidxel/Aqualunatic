@@ -2,16 +2,17 @@ package com.aqualunatic.player
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,10 +43,19 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         setContent {
             val vm: PlayerViewModel = viewModel()
             val state by vm.uiState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(state.settings.isDarkTheme) {
+                val style = if (state.settings.isDarkTheme) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+
             ProvideAqualunaticTheme(settings = state.settings) {
                 val theme = LocalAquaColors.current
                 val scheme = if (theme.isDark) {
@@ -123,6 +133,7 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
             LibraryScreen(
                 state = state,
                 hazeState = hazeState,
+                isNowPlayingOpen = isNowPlayingVisible,
                 modifier = Modifier.graphicsLayer {
                     val p = expandProgress.value.coerceIn(0f, 1f)
                     val s = 1f - 0.06f * p
@@ -152,7 +163,6 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                 onUpdateSettings = vm::updateSettings
             )
 
-            // Всегда в дереве, когда выбран трек — убран фриз первого кадра при свайпе вверх
             if (state.currentTrack != null) {
                 NowPlayingScreen(
                     state = state,
