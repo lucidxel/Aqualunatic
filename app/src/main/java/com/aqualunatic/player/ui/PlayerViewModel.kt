@@ -35,16 +35,23 @@ enum class GlassLevel(val label: String) {
     FROSTED("Матовый")
 }
 
+enum class NowPlayingStyle(val label: String) {
+    NEW("Новый"),
+    CLASSIC("Классик")
+}
+
 enum class AppTab {
     QUEUE, PLAYLISTS, ARTISTS, ALBUMS, EXPLORER, SETTINGS
 }
 
 data class AppSettings(
     val isDarkTheme: Boolean = true,
-    val glassLevel: GlassLevel = GlassLevel.STANDARD,
+    val glassLevel: GlassLevel = GlassLevel.TRANSPARENT,
+    val nowPlayingStyle: NowPlayingStyle = NowPlayingStyle.NEW,
     val accentColorHex: Long = ACCENT_MONOCHROME,
     val dynamicBackground: Boolean = false,
-    val swipeGestures: Boolean = false
+    val swipeGestures: Boolean = false,
+    val showVolumeSlider: Boolean = false
 )
 
 data class AmbientColors(
@@ -237,9 +244,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             prefs.edit()
                 .putBoolean("dark_theme", next.isDarkTheme)
                 .putString("glass_level", next.glassLevel.name)
+                .putString("np_style", next.nowPlayingStyle.name)
                 .putLong("accent_hex", next.accentColorHex)
                 .putBoolean("dynamic_bg", next.dynamicBackground)
                 .putBoolean("swipe_gestures", next.swipeGestures)
+                .putBoolean("show_volume", next.showVolumeSlider)
                 .apply()
             state.copy(settings = next)
         }
@@ -314,10 +323,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadSettings() = AppSettings(
         isDarkTheme = prefs.getBoolean("dark_theme", true),
-        glassLevel = runCatching { GlassLevel.valueOf(prefs.getString("glass_level", GlassLevel.STANDARD.name)!!) }.getOrDefault(GlassLevel.STANDARD),
+        glassLevel = runCatching { GlassLevel.valueOf(prefs.getString("glass_level", GlassLevel.TRANSPARENT.name)!!) }.getOrDefault(GlassLevel.TRANSPARENT),
+        nowPlayingStyle = runCatching { NowPlayingStyle.valueOf(prefs.getString("np_style", NowPlayingStyle.NEW.name)!!) }.getOrDefault(NowPlayingStyle.NEW),
         accentColorHex = prefs.getLong("accent_hex", ACCENT_MONOCHROME),
         dynamicBackground = prefs.getBoolean("dynamic_bg", false),
-        swipeGestures = prefs.getBoolean("swipe_gestures", false)
+        swipeGestures = prefs.getBoolean("swipe_gestures", false),
+        showVolumeSlider = prefs.getBoolean("show_volume", false)
     )
 
     private fun loadFavorites(): Set<Long> =
