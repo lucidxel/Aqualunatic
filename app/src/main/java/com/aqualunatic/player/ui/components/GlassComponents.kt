@@ -31,8 +31,8 @@ import com.aqualunatic.player.ui.AppSettings
 import com.aqualunatic.player.ui.GlassLevel
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.glass.GlassStyle
+import dev.chrisbanes.haze.glass.hazeGlass
 
 const val ACCENT_MONOCHROME = -1L
 
@@ -129,6 +129,7 @@ fun LiquidAmbientBackground(
     )
 }
 
+// Настоящий Liquid Glass (hazeGlass) для плавающих панелей
 @Composable
 fun LiquidGlassSurface(
     hazeState: HazeState,
@@ -142,27 +143,34 @@ fun LiquidGlassSurface(
     val settings = LocalAppSettings.current
     val level = if (forceClear) GlassLevel.TRANSPARENT else settings.glassLevel
 
-    val blurDp = when (level) {
-        GlassLevel.TRANSPARENT -> 12.dp
-        GlassLevel.STANDARD -> 22.dp
-        GlassLevel.FROSTED -> 32.dp
-    }
-
     val tintColor = when {
-        theme.isDark && level == GlassLevel.TRANSPARENT -> Color(0xFF141824).copy(alpha = 0.28f)
-        theme.isDark && level == GlassLevel.STANDARD -> Color(0xFF141824).copy(alpha = 0.52f)
-        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF121520).copy(alpha = 0.78f)
-        !theme.isDark && level == GlassLevel.TRANSPARENT -> Color.White.copy(alpha = 0.40f)
-        !theme.isDark && level == GlassLevel.STANDARD -> Color.White.copy(alpha = 0.65f)
-        else -> Color.White.copy(alpha = 0.86f)
+        theme.isDark && level == GlassLevel.TRANSPARENT -> Color(0xFF10131C).copy(alpha = 0.18f)
+        theme.isDark && level == GlassLevel.STANDARD -> Color(0xFF141824).copy(alpha = 0.42f)
+        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF121520).copy(alpha = 0.68f)
+        !theme.isDark && level == GlassLevel.TRANSPARENT -> Color.White.copy(alpha = 0.30f)
+        !theme.isDark && level == GlassLevel.STANDARD -> Color.White.copy(alpha = 0.56f)
+        else -> Color.White.copy(alpha = 0.80f)
     }
 
-    val blurStyle = remember(blurDp) {
-        HazeBlurStyle { blurRadius(blurDp) }
+    val bgColor = when {
+        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF0E1018).copy(alpha = 0.40f)
+        !theme.isDark && level == GlassLevel.FROSTED -> Color.White.copy(alpha = 0.45f)
+        else -> Color.Transparent
+    }
+
+    val baseStyle = if (level == GlassLevel.TRANSPARENT) GlassStyle.clear else GlassStyle.regular
+    val glassStyle = remember(shape, tintColor, bgColor, theme.isDark, level) {
+        baseStyle.then {
+            shape(shape)
+            tint(tintColor)
+            backgroundColor(bgColor)
+            edgeShadow(Color.Transparent)
+            specularIntensity(if (theme.isDark) 0.52f else 0.78f)
+        }
     }
 
     val borderBrush = if (theme.isDark) {
-        Brush.linearGradient(listOf(Color.White.copy(0.38f), Color.White.copy(0.08f), Color.White.copy(0.20f)))
+        Brush.linearGradient(listOf(Color.White.copy(0.42f), Color.White.copy(0.08f), Color.White.copy(0.22f)))
     } else {
         Brush.linearGradient(listOf(Color.White.copy(0.95f), Color.Black.copy(0.08f), Color.White.copy(0.85f)))
     }
@@ -170,9 +178,31 @@ fun LiquidGlassSurface(
     Box(
         modifier = modifier
             .clip(shape)
-            .hazeBlur(input = HazeInput.Sources(hazeState), style = blurStyle)
-            .background(tintColor)
+            .hazeGlass(input = HazeInput.Sources(hazeState), style = glassStyle)
             .then(if (showBorder) Modifier.border(0.8.dp, borderBrush, shape) else Modifier),
+        content = content
+    )
+}
+
+// Лёгкая стеклянная карточка для элементов внутри скролла (120 FPS)
+@Composable
+fun GlassCard(
+    modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = RoundedCornerShape(22.dp),
+    content: @Composable BoxScope.() -> Unit
+) {
+    val theme = LocalAquaColors.current
+    val fill = if (theme.isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.72f)
+    val border = if (theme.isDark) {
+        Brush.linearGradient(listOf(Color.White.copy(0.22f), Color.White.copy(0.05f)))
+    } else {
+        Brush.linearGradient(listOf(Color.White, Color.Black.copy(0.06f)))
+    }
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(fill)
+            .border(0.7.dp, border, shape),
         content = content
     )
 }
