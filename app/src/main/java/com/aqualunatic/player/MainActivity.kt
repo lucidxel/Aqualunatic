@@ -132,8 +132,8 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                         expandProgress.snapTo((expandProgress.value - dy / screenHeightPx).coerceIn(0f, 1f))
                     }
                 },
-                onMiniPlayerDragEnd = {
-                    if (expandProgress.value > 0.16f) openNowPlaying() else closeNowPlaying()
+                onMiniPlayerDragEnd = { velY ->
+                    if (velY < -650f || expandProgress.value > 0.16f) openNowPlaying() else closeNowPlaying()
                 },
                 onPlayPauseClick = vm::togglePlayPause,
                 onNextClick = vm::next,
@@ -147,6 +147,7 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
             if (state.currentTrack != null && isNowPlayingVisible) {
                 NowPlayingScreen(
                     state = state,
+                    progressFlow = vm.progress,
                     expandProgress = expandProgress,
                     screenHeightPx = screenHeightPx,
                     onCollapse = closeNowPlaying,
