@@ -5,25 +5,23 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -38,6 +36,7 @@ import com.aqualunatic.player.ui.screens.LibraryScreen
 import com.aqualunatic.player.ui.screens.NowPlayingScreen
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,7 +66,24 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val theme = LocalAquaColors.current
     val hazeState = rememberHazeState()
-    var showNowPlaying by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val screenHeightPx = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
+    val expandProgress = remember { Animatable(0f) }
+
+    val openNowPlaying: () -> Unit = {
+        scope.launch {
+            expandProgress.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
+        }
+    }
+    val closeNowPlaying: () -> Unit = {
+        scope.launch {
+            expandProgress.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow))
+        }
+    }
+
+    BackHandler(enabled = expandProgress.value > 0.1f) {
+        closeNowPlaying()
+    }
 
     val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
     var hasPermission by remember {
@@ -97,7 +113,7 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                     Text("Разрешите чтение аудиофайлов, чтобы Aqualunatic нашёл треки на устройстве.", color = theme.textSecondary)
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = { launcher.launch(permission) }, colors = ButtonDefaults.buttonColors(containerColor = theme.accent)) {
-                        Text("Разрешить", color = Color.White)
+                        Text("Разрешить", color = theme.onAccent)
                     }
                 }
             }
@@ -109,7 +125,15 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                 onToggleSearch = vm::toggleSearch,
                 onSearchChange = vm::updateSearch,
                 onPlayFromList = { track, list, title -> vm.playFromList(track, list, title) },
-                onMiniPlayerClick = { showNowPlaying = true },
+                onMiniPlayerClick = openNowPlaying,
+                onMiniPlayerDragDelta = { dy ->
+                    scope.launch {
+                        expandProgress.snapTo((expandProgress.value - dy / screenHeightPx).coerceIn(0f, 1f))
+                    }
+                },
+                onMiniPlayerDragEnd = {
+                    if (expandProgress.value > 0.16f) openNowPlaying() else closeNowPlaying()
+                },
                 onPlayPauseClick = vm::togglePlayPause,
                 onNextClick = vm::next,
                 onPrevClick = vm::previous,
@@ -119,14 +143,13 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                 onUpdateSettings = vm::updateSettings
             )
 
-            AnimatedVisibility(
-                visible = showNowPlaying && state.currentTrack != null,
-                enter = slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(),
-                exit = slideOutVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it } + fadeOut()
-            ) {
+            if (state.currentTrack != null && expandProgress.value > 0.005f) {
                 NowPlayingScreen(
                     state = state,
-                    onCollapse = { showNowPlaying = false },
+                    expandProgress = expandProgress,
+                    screenHeightPx = screenHeightPx,
+                    onCollapse = closeNowPlaying,
+                    onExpand = openNowPlaying,
                     onPlayPause = vm::togglePlayPause,
                     onNext = vm::next,
                     onPrevious = vm::previous,
