@@ -1,5 +1,6 @@
 package com.aqualunatic.player.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -65,6 +66,7 @@ import kotlin.math.roundToInt
 fun LibraryScreen(
     state: PlayerUiState,
     hazeState: HazeState,
+    isNowPlayingOpen: Boolean,
     modifier: Modifier = Modifier,
     onTabSelect: (AppTab) -> Unit,
     onToggleSearch: () -> Unit,
@@ -88,6 +90,16 @@ fun LibraryScreen(
     var selectedGroupTitle by remember { mutableStateOf<String?>(null) }
     var selectedGroupTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
 
+    val canGoBack = !isNowPlayingOpen && (menuExpanded || selectedGroupTitle != null || state.searchVisible || state.activeTab != AppTab.QUEUE)
+    BackHandler(enabled = canGoBack) {
+        when {
+            menuExpanded -> menuExpanded = false
+            selectedGroupTitle != null -> selectedGroupTitle = null
+            state.searchVisible -> onToggleSearch()
+            state.activeTab != AppTab.QUEUE -> onTabSelect(AppTab.QUEUE)
+        }
+    }
+
     val bottomPadding = when {
         state.currentTrack != null && state.searchVisible -> 248.dp
         state.currentTrack != null -> 186.dp
@@ -97,23 +109,24 @@ fun LibraryScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         AnimatedContent(
-            targetState = state.activeTab,
+            targetState = Pair(state.activeTab, selectedGroupTitle),
             transitionSpec = {
-                (fadeIn() + scaleIn(initialScale = 0.97f)) togetherWith (fadeOut() + scaleOut(targetScale = 0.97f))
+                (fadeIn() + slideInHorizontally { if (targetState.second != null || targetState.first != AppTab.QUEUE) it / 8 else -it / 8 }) togetherWith
+                    (fadeOut() + slideOutHorizontally { if (targetState.second != null || targetState.first != AppTab.QUEUE) -it / 8 else it / 8 })
             },
             label = "tabs",
             modifier = Modifier.fillMaxSize().hazeSource(hazeState)
-        ) { tab ->
-            if (selectedGroupTitle != null) {
+        ) { (tab, groupTitle) ->
+            if (groupTitle != null) {
                 TrackListPage(
-                    title = selectedGroupTitle!!,
+                    title = groupTitle,
                     subtitle = "${selectedGroupTracks.size} треков",
                     tracks = selectedGroupTracks,
                     currentId = state.currentTrack?.id,
                     favoriteIds = state.favoriteIds,
                     bottomPadding = bottomPadding,
                     onBack = { selectedGroupTitle = null },
-                    onTrackClick = { onPlayFromList(it, selectedGroupTracks, selectedGroupTitle!!) },
+                    onTrackClick = { onPlayFromList(it, selectedGroupTracks, groupTitle) },
                     onToggleFavorite = onToggleFavorite
                 )
             } else {
@@ -130,10 +143,10 @@ fun LibraryScreen(
                         onToggleFavorite = onToggleFavorite
                     )
                     AppTab.PLAYLISTS -> PlaylistsPage(state, bottomPadding, { t, l -> selectedGroupTitle = t; selectedGroupTracks = l }, onDeletePlaylist)
-                    AppTab.ARTISTS -> GroupListPage("Артисты", state.artists, bottomPadding) { t, l -> selectedGroupTitle = t; selectedGroupTracks = l }
-                    AppTab.ALBUMS -> AlbumsGridPage(state.albums, bottomPadding) { t, l -> selectedGroupTitle = t; selectedGroupTracks = l }
-                    AppTab.EXPLORER -> ExplorerPage(state.folders, bottomPadding, { f -> selectedGroupTitle = f.name; selectedGroupTracks = f.tracks }) { folderDialogTarget = it }
-                    AppTab.SETTINGS -> SettingsPage(state.settings, bottomPadding, onUpdateSettings)
+                    AppTab.ARTISTS -> GroupListPage("Артисты", state.artists, bottomPadding, onBack = { onTabSelect(AppTab.QUEUE) }) { t, l -> selectedGroupTitle = t; selectedGroupTracks = l }
+                    AppTab.ALBUMS -> AlbumsGridPage(state.albums, bottomPadding, onBack = { onTabSelect(AppTab.QUEUE) }) { t, l -> selectedGroupTitle = t; selectedGroupTracks = l }
+                    AppTab.EXPLORER -> ExplorerPage(state.folders, bottomPadding, onBack = { onTabSelect(AppTab.QUEUE) }, onOpenFolder = { f -> selectedGroupTitle = f.name; selectedGroupTracks = f.tracks }) { folderDialogTarget = it }
+                    AppTab.SETTINGS -> SettingsPage(state.settings, bottomPadding, onBack = { onTabSelect(AppTab.QUEUE) }, onUpdateSettings = onUpdateSettings)
                 }
             }
         }
@@ -445,6 +458,26 @@ fun LibraryScreen(
 }
 
 @Composable
+private fun BackHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null) {
+    val theme = LocalAquaColors.current
+    Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
+        if (onBack != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(12.dp)).bounceClick(0.94f, onBack).padding(vertical = 4.dp)) {
+                Icon(Icons.Rounded.ArrowBackIosNew, null, tint = theme.accent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Назад", color = theme.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.height(6.dp))
+        } else {
+            Text("AQUALUNATIC", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = theme.accent, letterSpacing = 2.sp)
+            Spacer(Modifier.height(4.dp))
+        }
+        Text(title, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary, letterSpacing = (-0.5).sp)
+        if (subtitle != null) Text(subtitle, fontSize = 14.sp, color = theme.textSecondary)
+    }
+}
+
+@Composable
 private fun MenuRow(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
     val theme = LocalAquaColors.current
     Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).bounceClick(0.96f, onClick).padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -458,23 +491,7 @@ private fun MenuRow(icon: ImageVector, label: String, selected: Boolean, onClick
 private fun TrackListPage(title: String, subtitle: String, tracks: List<Track>, currentId: Long?, favoriteIds: Set<Long>, bottomPadding: androidx.compose.ui.unit.Dp, onBack: (() -> Unit)?, onTrackClick: (Track) -> Unit, onToggleFavorite: (Long) -> Unit) {
     val theme = LocalAquaColors.current
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
-        item {
-            Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
-                if (onBack != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(12.dp)).bounceClick(0.94f, onBack).padding(vertical = 4.dp)) {
-                        Icon(Icons.Rounded.ArrowBackIosNew, null, tint = theme.accent, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Назад", color = theme.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                } else {
-                    Text("AQUALUNATIC", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = theme.accent, letterSpacing = 2.sp)
-                    Spacer(Modifier.height(4.dp))
-                }
-                Text(title, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary, letterSpacing = (-0.5).sp)
-                Text(subtitle, fontSize = 14.sp, color = theme.textSecondary)
-            }
-        }
+        item { BackHeader(title, subtitle, onBack) }
         if (tracks.isEmpty()) {
             item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { Text("Треки не найдены", color = theme.textSecondary) } }
         } else {
@@ -506,7 +523,7 @@ private fun PlaylistsPage(state: PlayerUiState, bottomPadding: androidx.compose.
     val theme = LocalAquaColors.current
     val favTracks = state.allTracks.filter { it.id in state.favoriteIds }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
-        item { Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) { Text("Плейлисты", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary) } }
+        item { BackHeader("Плейлисты") }
         item {
             PlaylistCard("Все треки", "${state.allTracks.size} треков", Icons.Rounded.LibraryMusic) { onOpenGroup("Все треки", state.allTracks) }
             PlaylistCard("Избранное", "${favTracks.size} треков", Icons.Rounded.Favorite) { onOpenGroup("Избранное", favTracks) }
@@ -535,11 +552,11 @@ private fun PlaylistCard(title: String, subtitle: String, icon: ImageVector, onD
 }
 
 @Composable
-private fun GroupListPage(title: String, groups: Map<String, List<Track>>, bottomPadding: androidx.compose.ui.unit.Dp, onOpenGroup: (String, List<Track>) -> Unit) {
+private fun GroupListPage(title: String, groups: Map<String, List<Track>>, bottomPadding: androidx.compose.ui.unit.Dp, onBack: () -> Unit, onOpenGroup: (String, List<Track>) -> Unit) {
     val theme = LocalAquaColors.current
     val keys = groups.keys.toList()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
-        item { Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) { Text(title, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary) } }
+        item { BackHeader(title, onBack = onBack) }
         items(keys) { key ->
             val list = groups[key].orEmpty()
             Row(modifier = Modifier.fillMaxWidth().bounceClick(0.97f) { onOpenGroup(key, list) }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -555,11 +572,11 @@ private fun GroupListPage(title: String, groups: Map<String, List<Track>>, botto
 }
 
 @Composable
-private fun AlbumsGridPage(albums: Map<String, List<Track>>, bottomPadding: androidx.compose.ui.unit.Dp, onOpenAlbum: (String, List<Track>) -> Unit) {
+private fun AlbumsGridPage(albums: Map<String, List<Track>>, bottomPadding: androidx.compose.ui.unit.Dp, onBack: () -> Unit, onOpenAlbum: (String, List<Track>) -> Unit) {
     val theme = LocalAquaColors.current
     val entries = albums.entries.toList()
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) { Text("Альбомы", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary) }
+        BackHeader("Альбомы", onBack = onBack)
         LazyVerticalGrid(columns = GridCells.Fixed(2), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomPadding), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(entries) { (albumName, tracks) ->
                 Column(Modifier.bounceClick(0.95f) { onOpenAlbum(albumName, tracks) }) {
@@ -577,15 +594,10 @@ private fun AlbumsGridPage(albums: Map<String, List<Track>>, bottomPadding: andr
 }
 
 @Composable
-private fun ExplorerPage(folders: List<FolderInfo>, bottomPadding: androidx.compose.ui.unit.Dp, onOpenFolder: (FolderInfo) -> Unit, onAddToPlaylist: (FolderInfo) -> Unit) {
+private fun ExplorerPage(folders: List<FolderInfo>, bottomPadding: androidx.compose.ui.unit.Dp, onBack: () -> Unit, onOpenFolder: (FolderInfo) -> Unit, onAddToPlaylist: (FolderInfo) -> Unit) {
     val theme = LocalAquaColors.current
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
-        item {
-            Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
-                Text("Проводник", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
-                Text("Выберите папку для прослушивания или добавления в плейлист", fontSize = 13.sp, color = theme.textSecondary)
-            }
-        }
+        item { BackHeader("Проводник", "Выберите папку для прослушивания или добавления в плейлист", onBack) }
         items(folders, key = { it.path }) { folder ->
             GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).bounceClick(0.97f) { onOpenFolder(folder) }) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -603,12 +615,13 @@ private fun ExplorerPage(folders: List<FolderInfo>, bottomPadding: androidx.comp
 }
 
 @Composable
-private fun SettingsPage(settings: AppSettings, bottomPadding: androidx.compose.ui.unit.Dp, onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit) {
+private fun SettingsPage(settings: AppSettings, bottomPadding: androidx.compose.ui.unit.Dp, onBack: () -> Unit, onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit) {
     val theme = LocalAquaColors.current
-    val accents = listOf(ACCENT_MONOCHROME, 0xFFFA2D48L, 0xFF64D2FFL, 0xFF30D158L, 0xFFBF5AF2L, 0xFFFF9F0AL)
+    // Стильные сдержанные акценты вместо кислотных
+    val accents = listOf(ACCENT_MONOCHROME, 0xFFE54868L, 0xFF5AC8FAL, 0xFF6E7BF2L, 0xFF9D7BF2L, 0xFF3EC995L)
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
-        item { Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) { Text("Настройки", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary) } }
+        item { BackHeader("Настройки", onBack = onBack) }
         item {
             GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
                 Column(Modifier.padding(18.dp)) {
