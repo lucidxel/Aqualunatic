@@ -9,12 +9,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -101,45 +102,39 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                 }
             }
         } else {
-            AnimatedContent(
-                targetState = showNowPlaying && state.currentTrack != null,
-                transitionSpec = {
-                    if (targetState) (slideInVertically { it / 2 } + fadeIn()) togetherWith fadeOut()
-                    else fadeIn() togetherWith (slideOutVertically { it / 2 } + fadeOut())
-                },
-                label = "nav"
-            ) { expanded ->
-                if (expanded) {
-                    NowPlayingScreen(
-                        state = state,
-                        hazeState = hazeState,
-                        onCollapse = { showNowPlaying = false },
-                        onPlayPause = vm::togglePlayPause,
-                        onNext = vm::next,
-                        onPrevious = vm::previous,
-                        onSeek = vm::seekTo,
-                        onToggleShuffle = vm::toggleShuffle,
-                        onCycleRepeat = vm::cycleRepeat,
-                        onToggleFavorite = vm::toggleFavorite
-                    )
-                } else {
-                    LibraryScreen(
-                        state = state,
-                        hazeState = hazeState,
-                        onTabSelect = vm::selectTab,
-                        onToggleSearch = vm::toggleSearch,
-                        onSearchChange = vm::updateSearch,
-                        onPlayFromList = { track, list, title -> vm.playFromList(track, list, title) },
-                        onMiniPlayerClick = { showNowPlaying = true },
-                        onPlayPauseClick = vm::togglePlayPause,
-                        onNextClick = vm::next,
-                        onPrevClick = vm::previous,
-                        onToggleFavorite = vm::toggleFavorite,
-                        onAddFolderToPlaylist = vm::addTracksToPlaylist,
-                        onDeletePlaylist = vm::deletePlaylist,
-                        onUpdateSettings = vm::updateSettings
-                    )
-                }
+            LibraryScreen(
+                state = state,
+                hazeState = hazeState,
+                onTabSelect = vm::selectTab,
+                onToggleSearch = vm::toggleSearch,
+                onSearchChange = vm::updateSearch,
+                onPlayFromList = { track, list, title -> vm.playFromList(track, list, title) },
+                onMiniPlayerClick = { showNowPlaying = true },
+                onPlayPauseClick = vm::togglePlayPause,
+                onNextClick = vm::next,
+                onPrevClick = vm::previous,
+                onToggleFavorite = vm::toggleFavorite,
+                onAddFolderToPlaylist = vm::addTracksToPlaylist,
+                onDeletePlaylist = vm::deletePlaylist,
+                onUpdateSettings = vm::updateSettings
+            )
+
+            AnimatedVisibility(
+                visible = showNowPlaying && state.currentTrack != null,
+                enter = slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(),
+                exit = slideOutVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it } + fadeOut()
+            ) {
+                NowPlayingScreen(
+                    state = state,
+                    onCollapse = { showNowPlaying = false },
+                    onPlayPause = vm::togglePlayPause,
+                    onNext = vm::next,
+                    onPrevious = vm::previous,
+                    onSeek = vm::seekTo,
+                    onToggleShuffle = vm::toggleShuffle,
+                    onCycleRepeat = vm::cycleRepeat,
+                    onToggleFavorite = vm::toggleFavorite
+                )
             }
         }
     }
