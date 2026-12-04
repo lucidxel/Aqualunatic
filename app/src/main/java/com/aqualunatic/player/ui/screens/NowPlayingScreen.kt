@@ -14,7 +14,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -28,22 +27,27 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
+import com.aqualunatic.player.ui.PlaybackProgress
 import com.aqualunatic.player.ui.PlayerUiState
 import com.aqualunatic.player.ui.components.LocalAquaColors
 import com.aqualunatic.player.ui.components.bounceClick
 import com.aqualunatic.player.ui.components.formatDuration
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 @Composable
 fun NowPlayingScreen(
     state: PlayerUiState,
+    progressFlow: StateFlow<PlaybackProgress>,
     expandProgress: Animatable<Float, AnimationVector1D>,
     screenHeightPx: Float,
     onCollapse: () -> Unit,
@@ -61,8 +65,6 @@ fun NowPlayingScreen(
     val scope = rememberCoroutineScope()
 
     var dragH by remember { mutableFloatStateOf(0f) }
-    var draggingSlider by remember { mutableStateOf(false) }
-    var sliderPos by remember { mutableFloatStateOf(0f) }
 
     val topColor by animateColorAsState(state.ambientColors.artworkTop, tween(600), label = "topColor")
     val bottomColor by animateColorAsState(state.ambientColors.artworkBottom, tween(600), label = "bottomColor")
@@ -92,12 +94,16 @@ fun NowPlayingScreen(
                 )
             )
             .pointerInput(screenHeightPx) {
+                val velocityTracker = VelocityTracker()
                 detectVerticalDragGestures(
+                    onDragStart = { velocityTracker.resetTracking() },
                     onDragEnd = {
-                        if (expandProgress.value < 0.78f) onCollapse() else onExpand()
+                        val velY = velocityTracker.calculateVelocity().y
+                        if (velY > 750f || expandProgress.value < 0.78f) onCollapse() else onExpand()
                     },
                     onDragCancel = { onExpand() },
-                    onVerticalDrag = { _, amount ->
+                    onVerticalDrag = { change, amount ->
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
                         scope.launch {
                             val delta = amount / screenHeightPx.coerceAtLeast(1f)
                             expandProgress.snapTo((expandProgress.value - delta).coerceIn(0f, 1f))
@@ -123,7 +129,6 @@ fun NowPlayingScreen(
                     .bounceClick(0.9f, onCollapse)
             )
 
-            // Чёткая обложка, плавно переходящая в нижний градиент экрана как единое целое
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -132,7 +137,7 @@ fun NowPlayingScreen(
                         if (!state.settings.swipeGestures) return@pointerInput
                         detectHorizontalDragGestures(
                             onDragEnd = {
-                                if (dragH < -90f) onNext() else if (dragH > 90f) onPrevious()
+                                if (dragH < -85f) onNext() else if (dragH > 85f) onPrevious()
                                 dragH = 0f
                             },
                             onHorizontalDrag = { _, amount -> dragH += amount }
@@ -149,7 +154,6 @@ fun NowPlayingScreen(
                     )
                 }
 
-                // Мягкое слияние верхней и нижней границ обложки с фоновым градиентом
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -193,25 +197,14 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Column {
-                    val dur = state.durationMs.coerceAtLeast(1L).toFloat()
-                    val value = if (draggingSlider) sliderPos else state.positionMs.toFloat().coerceIn(0f, dur)
-                    Slider(
-                        value = value,
-                        onValueChange = { draggingSlider = true; sliderPos = it },
-                        onValueChangeFinished = { draggingSlider = false; onSeek(sliderPos.toLong()) },
-                        valueRange = 0f..dur,
-                        colors = SliderDefaults.colors(
-                            thumbColor = fgPrimary,
-                            activeTrackColor = fgPrimary,
-                            inactiveTrackColor = fgPrimary.copy(0.24f)
-                        )
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(formatDuration(value.toLong()), fontSize = 12.sp, color = fgSecondary)
-                        Text(formatDuration(state.durationMs), fontSize = 12.sp, color = fgSecondary)
-                    }
-                }
+                // Слайдер изолирован от остального дерева — перерисовывается только он
+                ProgressSliderSection(
+                    progressFlow = progressFlow,
+                    fallbackDurationMs = track.durationMs,
+                    fgPrimary = fgPrimary,
+                    fgSecondary = fgSecondary,
+                    onSeek = onSeek
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -241,6 +234,40 @@ fun NowPlayingScreen(
                 }
                 Spacer(Modifier.height(10.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun ProgressSliderSection(
+    progressFlow: StateFlow<PlaybackProgress>,
+    fallbackDurationMs: Long,
+    fgPrimary: Color,
+    fgSecondary: Color,
+    onSeek: (Long) -> Unit
+) {
+    val prog by progressFlow.collectAsStateWithLifecycle()
+    var draggingSlider by remember { mutableStateOf(false) }
+    var sliderPos by remember { mutableFloatStateOf(0f) }
+
+    val dur = prog.durationMs.coerceAtLeast(fallbackDurationMs).coerceAtLeast(1L).toFloat()
+    val value = if (draggingSlider) sliderPos else prog.positionMs.toFloat().coerceIn(0f, dur)
+
+    Column {
+        Slider(
+            value = value,
+            onValueChange = { draggingSlider = true; sliderPos = it },
+            onValueChangeFinished = { draggingSlider = false; onSeek(sliderPos.toLong()) },
+            valueRange = 0f..dur,
+            colors = SliderDefaults.colors(
+                thumbColor = fgPrimary,
+                activeTrackColor = fgPrimary,
+                inactiveTrackColor = fgPrimary.copy(0.24f)
+            )
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(formatDuration(value.toLong()), fontSize = 12.sp, color = fgSecondary)
+            Text(formatDuration(dur.toLong()), fontSize = 12.sp, color = fgSecondary)
         }
     }
 }
