@@ -1,9 +1,15 @@
 package com.aqualunatic.player.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,18 +18,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.aqualunatic.player.ui.AmbientColors
 import com.aqualunatic.player.ui.AppSettings
 import com.aqualunatic.player.ui.GlassLevel
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.glass.GlassStyle
-import dev.chrisbanes.haze.glass.hazeGlass
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.hazeBlur
 
 const val ACCENT_MONOCHROME = -1L
 
@@ -84,6 +93,19 @@ fun ProvideAqualunaticTheme(
     )
 }
 
+fun Modifier.bounceClick(scaleDown: Float = 0.96f, onClick: () -> Unit): Modifier = composed {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) scaleDown else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        label = "bounce"
+    )
+    this
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+}
+
 @Composable
 fun LiquidAmbientBackground(
     colors: AmbientColors,
@@ -101,11 +123,7 @@ fun LiquidAmbientBackground(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(
-                        topTint.copy(alpha = tintAlpha),
-                        baseBg,
-                        baseBg
-                    )
+                    colors = listOf(topTint.copy(alpha = tintAlpha), baseBg, baseBg)
                 )
             )
     )
@@ -124,32 +142,27 @@ fun LiquidGlassSurface(
     val settings = LocalAppSettings.current
     val level = if (forceClear) GlassLevel.TRANSPARENT else settings.glassLevel
 
+    val blurDp = when (level) {
+        GlassLevel.TRANSPARENT -> 12.dp
+        GlassLevel.STANDARD -> 22.dp
+        GlassLevel.FROSTED -> 32.dp
+    }
+
     val tintColor = when {
-        theme.isDark && level == GlassLevel.TRANSPARENT -> Color(0xFF10131C).copy(alpha = 0.22f)
-        theme.isDark && level == GlassLevel.STANDARD -> Color(0xFF141824).copy(alpha = 0.44f)
-        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF141824).copy(alpha = 0.68f)
-        !theme.isDark && level == GlassLevel.TRANSPARENT -> Color.White.copy(alpha = 0.35f)
-        !theme.isDark && level == GlassLevel.STANDARD -> Color.White.copy(alpha = 0.58f)
-        else -> Color.White.copy(alpha = 0.82f)
+        theme.isDark && level == GlassLevel.TRANSPARENT -> Color(0xFF141824).copy(alpha = 0.28f)
+        theme.isDark && level == GlassLevel.STANDARD -> Color(0xFF141824).copy(alpha = 0.52f)
+        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF121520).copy(alpha = 0.78f)
+        !theme.isDark && level == GlassLevel.TRANSPARENT -> Color.White.copy(alpha = 0.40f)
+        !theme.isDark && level == GlassLevel.STANDARD -> Color.White.copy(alpha = 0.65f)
+        else -> Color.White.copy(alpha = 0.86f)
     }
 
-    val bgColor = when {
-        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF0E1018).copy(alpha = 0.45f)
-        !theme.isDark && level == GlassLevel.FROSTED -> Color.White.copy(alpha = 0.50f)
-        else -> Color.Transparent
-    }
-
-    val baseStyle = if (level == GlassLevel.TRANSPARENT) GlassStyle.clear else GlassStyle.regular
-    val glassStyle = baseStyle.then {
-        shape(shape)
-        tint(tintColor)
-        backgroundColor(bgColor)
-        edgeShadow(Color.Transparent)
-        specularIntensity(if (theme.isDark) 0.45f else 0.72f)
+    val blurStyle = remember(blurDp) {
+        HazeBlurStyle { blurRadius(blurDp) }
     }
 
     val borderBrush = if (theme.isDark) {
-        Brush.linearGradient(listOf(Color.White.copy(0.36f), Color.White.copy(0.08f), Color.White.copy(0.22f)))
+        Brush.linearGradient(listOf(Color.White.copy(0.38f), Color.White.copy(0.08f), Color.White.copy(0.20f)))
     } else {
         Brush.linearGradient(listOf(Color.White.copy(0.95f), Color.Black.copy(0.08f), Color.White.copy(0.85f)))
     }
@@ -157,7 +170,8 @@ fun LiquidGlassSurface(
     Box(
         modifier = modifier
             .clip(shape)
-            .hazeGlass(input = HazeInput.Sources(hazeState), style = glassStyle)
+            .hazeBlur(input = HazeInput.Sources(hazeState), style = blurStyle)
+            .background(tintColor)
             .then(if (showBorder) Modifier.border(0.8.dp, borderBrush, shape) else Modifier),
         content = content
     )
