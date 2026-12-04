@@ -3,6 +3,8 @@ package com.aqualunatic.player.ui.screens
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -49,6 +52,7 @@ import com.aqualunatic.player.ui.PlayerUiState
 import com.aqualunatic.player.ui.components.ACCENT_MONOCHROME
 import com.aqualunatic.player.ui.components.LiquidGlassSurface
 import com.aqualunatic.player.ui.components.LocalAquaColors
+import com.aqualunatic.player.ui.components.bounceClick
 import com.aqualunatic.player.ui.components.formatDuration
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -130,10 +134,18 @@ fun LibraryScreen(
             }
         }
 
+        // Выезжающее меню с пружинной анимацией из правой круглой кнопки
         AnimatedVisibility(
             visible = menuExpanded,
-            enter = fadeIn() + scaleIn(initialScale = 0.85f),
-            exit = fadeOut() + scaleOut(targetScale = 0.85f),
+            enter = fadeIn() + scaleIn(
+                initialScale = 0.65f,
+                transformOrigin = TransformOrigin(0.92f, 1f),
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+            ),
+            exit = fadeOut() + scaleOut(
+                targetScale = 0.65f,
+                transformOrigin = TransformOrigin(0.92f, 1f)
+            ),
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 84.dp)
         ) {
             LiquidGlassSurface(hazeState, Modifier.width(230.dp), RoundedCornerShape(26.dp)) {
@@ -163,60 +175,74 @@ fun LibraryScreen(
                 var dragX by remember { mutableFloatStateOf(0f) }
                 var verticalActive by remember { mutableStateOf(false) }
 
-                LiquidGlassSurface(
-                    hazeState = hazeState,
-                    shape = RoundedCornerShape(34.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(68.dp)
-                        .pointerInput(current.id, state.settings.swipeGestures) {
-                            detectDragGestures(
-                                onDragEnd = {
-                                    if (verticalActive) {
-                                        onMiniPlayerDragEnd()
-                                    } else if (state.settings.swipeGestures) {
-                                        if (dragX < -85f) onNextClick() else if (dragX > 85f) onPrevClick()
+                // При открытом меню мини-плеер уменьшается в компактную капсулу слева, чтобы не мешать меню
+                val miniFraction by animateFloatAsState(
+                    targetValue = if (menuExpanded) 0.36f else 1f,
+                    animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                    label = "miniShrink"
+                )
+                val miniHeight by animateDpAsState(
+                    targetValue = if (menuExpanded) 50.dp else 68.dp,
+                    animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                    label = "miniHeight"
+                )
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    LiquidGlassSurface(
+                        hazeState = hazeState,
+                        shape = RoundedCornerShape(34.dp),
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .fillMaxWidth(miniFraction)
+                            .height(miniHeight)
+                            .pointerInput(current.id, state.settings.swipeGestures, menuExpanded) {
+                                if (menuExpanded) return@pointerInput
+                                detectDragGestures(
+                                    onDragEnd = {
+                                        if (verticalActive) onMiniPlayerDragEnd()
+                                        else if (state.settings.swipeGestures && abs(dragX) > 85f) {
+                                            if (dragX < 0f) onNextClick() else onPrevClick()
+                                        }
+                                        dragX = 0f; verticalActive = false
+                                    },
+                                    onDragCancel = {
+                                        if (verticalActive) onMiniPlayerDragEnd()
+                                        dragX = 0f; verticalActive = false
+                                    },
+                                    onDrag = { _, amount ->
+                                        if (!verticalActive && abs(amount.y) > abs(amount.x) && amount.y < 0f) verticalActive = true
+                                        if (verticalActive) onMiniPlayerDragDelta(amount.y) else dragX += amount.x
                                     }
-                                    dragX = 0f
-                                    verticalActive = false
-                                },
-                                onDragCancel = {
-                                    if (verticalActive) onMiniPlayerDragEnd()
-                                    dragX = 0f
-                                    verticalActive = false
-                                },
-                                onDrag = { _, amount ->
-                                    if (!verticalActive && abs(amount.y) > abs(amount.x) && amount.y < 0f) {
-                                        verticalActive = true
-                                    }
-                                    if (verticalActive) {
-                                        onMiniPlayerDragDelta(amount.y)
-                                    } else {
-                                        dragX += amount.x
+                                )
+                            }
+                            .bounceClick(0.97f) {
+                                if (menuExpanded) menuExpanded = false
+                                onMiniPlayerClick()
+                            }
+                    ) {
+                        Row(Modifier.fillMaxSize().padding(horizontal = if (menuExpanded) 8.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Box(Modifier.size(if (menuExpanded) 36.dp else 46.dp).clip(CircleShape).background(theme.cardFallback), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
+                                    AsyncImage(model = current.albumArtUri, contentDescription = current.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                }
+                                if (!menuExpanded) {
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text(current.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(current.artist, fontSize = 13.sp, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
-                            )
-                        }
-                        .clickable(onClick = onMiniPlayerClick)
-                ) {
-                    Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Box(Modifier.size(46.dp).clip(CircleShape).background(theme.cardFallback), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
-                                AsyncImage(model = current.albumArtUri, contentDescription = current.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(current.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(current.artist, fontSize = 13.sp, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onPlayPauseClick) {
-                                Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = theme.textPrimary, modifier = Modifier.size(28.dp))
-                            }
-                            IconButton(onClick = onNextClick) {
-                                Icon(Icons.Rounded.SkipNext, null, tint = theme.textPrimary, modifier = Modifier.size(28.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = onPlayPauseClick) {
+                                    Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = theme.textPrimary, modifier = Modifier.size(if (menuExpanded) 22.dp else 28.dp))
+                                }
+                                if (!menuExpanded) {
+                                    IconButton(onClick = onNextClick) {
+                                        Icon(Icons.Rounded.SkipNext, null, tint = theme.textPrimary, modifier = Modifier.size(28.dp))
+                                    }
+                                }
                             }
                         }
                     }
@@ -248,7 +274,6 @@ fun LibraryScreen(
                 }
             }
 
-            // Нижняя панель iOS 26 с перетаскиваемой каплей Liquid Glass
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 val isOnQueue = state.activeTab == AppTab.QUEUE && selectedGroupTitle == null
                 val targetIndex = if (state.activeTab == AppTab.PLAYLISTS) 1f else 0f
@@ -293,11 +318,10 @@ fun LibraryScreen(
                 ) {
                     Box(Modifier.fillMaxSize().padding(5.dp)) {
                         val halfWidthPx = (pillWidthPx - 10f) / 2f
-                        val dropletFill = if (theme.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.75f)
+                        val dropletFill = if (theme.isDark) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.80f)
                         val dropletBorder = Brush.linearGradient(listOf(Color.White.copy(0.65f), Color.White.copy(0.12f)))
                         val stretch = if (isDraggingPill) 1.06f else 1f
 
-                        // Капля Liquid Glass
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
@@ -315,7 +339,7 @@ fun LibraryScreen(
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .clip(RoundedCornerShape(26.dp))
-                                    .clickable {
+                                    .bounceClick(0.95f) {
                                         if (isOnQueue) onToggleSearch()
                                         else {
                                             selectedGroupTitle = null
@@ -352,32 +376,22 @@ fun LibraryScreen(
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .clip(RoundedCornerShape(26.dp))
-                                    .clickable {
+                                    .bounceClick(0.95f) {
                                         selectedGroupTitle = null
                                         onTabSelect(if (state.activeTab == AppTab.PLAYLISTS) AppTab.QUEUE else AppTab.PLAYLISTS)
                                     },
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    Icons.Rounded.QueueMusic,
-                                    null,
-                                    tint = if (state.activeTab == AppTab.PLAYLISTS) theme.accent else theme.textPrimary,
-                                    modifier = Modifier.size(21.dp)
-                                )
+                                Icon(Icons.Rounded.QueueMusic, null, tint = if (state.activeTab == AppTab.PLAYLISTS) theme.accent else theme.textPrimary, modifier = Modifier.size(21.dp))
                                 Spacer(Modifier.width(7.dp))
-                                Text(
-                                    "Плейлисты",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (state.activeTab == AppTab.PLAYLISTS) theme.accent else theme.textPrimary
-                                )
+                                Text("Плейлисты", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (state.activeTab == AppTab.PLAYLISTS) theme.accent else theme.textPrimary)
                             }
                         }
                     }
                 }
 
-                LiquidGlassSurface(hazeState, Modifier.size(58.dp).clickable { menuExpanded = !menuExpanded }, CircleShape) {
+                LiquidGlassSurface(hazeState, Modifier.size(58.dp).bounceClick(0.9f) { menuExpanded = !menuExpanded }, CircleShape) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(if (menuExpanded) Icons.Rounded.Close else Icons.Rounded.Menu, null, tint = if (menuExpanded) theme.accent else theme.textPrimary, modifier = Modifier.size(24.dp))
                     }
@@ -411,7 +425,7 @@ fun LibraryScreen(
 @Composable
 private fun MenuRow(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
     val theme = LocalAquaColors.current
-    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).bounceClick(0.96f, onClick).padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = if (selected) theme.accent else theme.textPrimary, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(12.dp))
         Text(label, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = if (selected) theme.accent else theme.textPrimary)
@@ -425,7 +439,7 @@ private fun TrackListPage(title: String, subtitle: String, tracks: List<Track>, 
         item {
             Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
                 if (onBack != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onBack).padding(vertical = 4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(12.dp)).bounceClick(0.94f, onBack).padding(vertical = 4.dp)) {
                         Icon(Icons.Rounded.ArrowBackIosNew, null, tint = theme.accent, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Назад", color = theme.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -445,7 +459,7 @@ private fun TrackListPage(title: String, subtitle: String, tracks: List<Track>, 
             items(tracks, key = { it.id }) { track ->
                 val active = currentId == track.id
                 val fav = track.id in favoriteIds
-                Row(modifier = Modifier.fillMaxWidth().clickable { onTrackClick(track) }.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.fillMaxWidth().bounceClick(0.97f) { onTrackClick(track) }.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(theme.cardFallback), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
                         AsyncImage(model = track.albumArtUri, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -485,7 +499,7 @@ private fun PlaylistsPage(state: PlayerUiState, hazeState: HazeState, bottomPadd
 @Composable
 private fun PlaylistCard(hazeState: HazeState, title: String, subtitle: String, icon: ImageVector, onDelete: (() -> Unit)? = null, onClick: () -> Unit) {
     val theme = LocalAquaColors.current
-    LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clickable(onClick = onClick), RoundedCornerShape(22.dp)) {
+    LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).bounceClick(0.97f, onClick), RoundedCornerShape(22.dp)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = theme.accent, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(14.dp))
@@ -506,7 +520,7 @@ private fun GroupListPage(title: String, groups: Map<String, List<Track>>, botto
         item { Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) { Text(title, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary) } }
         items(keys) { key ->
             val list = groups[key].orEmpty()
-            Row(modifier = Modifier.fillMaxWidth().clickable { onOpenGroup(key, list) }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.fillMaxWidth().bounceClick(0.97f) { onOpenGroup(key, list) }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(46.dp).clip(CircleShape).background(theme.cardFallback), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Person, null, tint = theme.accent) }
                 Spacer(Modifier.width(14.dp))
                 Column {
@@ -526,7 +540,7 @@ private fun AlbumsGridPage(albums: Map<String, List<Track>>, bottomPadding: andr
         Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) { Text("Альбомы", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary) }
         LazyVerticalGrid(columns = GridCells.Fixed(2), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomPadding), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(entries) { (albumName, tracks) ->
-                Column(Modifier.clickable { onOpenAlbum(albumName, tracks) }) {
+                Column(Modifier.bounceClick(0.95f) { onOpenAlbum(albumName, tracks) }) {
                     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(theme.cardFallback), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.Album, null, tint = theme.textSecondary, modifier = Modifier.size(44.dp))
                         AsyncImage(model = tracks.firstOrNull()?.albumArtUri, contentDescription = albumName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -551,7 +565,7 @@ private fun ExplorerPage(folders: List<FolderInfo>, hazeState: HazeState, bottom
             }
         }
         items(folders, key = { it.path }) { folder ->
-            LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clickable { onOpenFolder(folder) }, RoundedCornerShape(22.dp)) {
+            LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).bounceClick(0.97f) { onOpenFolder(folder) }, RoundedCornerShape(22.dp)) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Folder, null, tint = theme.accent, modifier = Modifier.size(30.dp))
                     Spacer(Modifier.width(12.dp))
@@ -584,7 +598,7 @@ private fun SettingsPage(settings: AppSettings, hazeState: HazeState, bottomPadd
                             Box(
                                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                                     .background(if (selected) theme.accent else theme.textSecondary.copy(0.14f))
-                                    .clickable { onUpdateSettings { it.copy(isDarkTheme = dark) } }
+                                    .bounceClick(0.95f) { onUpdateSettings { it.copy(isDarkTheme = dark) } }
                                     .padding(vertical = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) { Text(label, color = if (selected) theme.onAccent else theme.textPrimary, fontWeight = FontWeight.Medium) }
@@ -603,7 +617,7 @@ private fun SettingsPage(settings: AppSettings, hazeState: HazeState, bottomPadd
                             Box(
                                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                                     .background(if (selected) theme.accent else theme.textSecondary.copy(0.14f))
-                                    .clickable { onUpdateSettings { it.copy(glassLevel = level) } }
+                                    .bounceClick(0.95f) { onUpdateSettings { it.copy(glassLevel = level) } }
                                     .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) { Text(level.label, fontSize = 12.sp, color = if (selected) theme.onAccent else theme.textPrimary, fontWeight = FontWeight.Medium) }
@@ -626,7 +640,7 @@ private fun SettingsPage(settings: AppSettings, hazeState: HazeState, bottomPadd
                             Box(
                                 modifier = Modifier.size(38.dp).clip(CircleShape).background(circleColor)
                                     .border(1.dp, theme.textSecondary.copy(0.3f), CircleShape)
-                                    .clickable { onUpdateSettings { it.copy(accentColorHex = hex) } },
+                                    .bounceClick(0.9f) { onUpdateSettings { it.copy(accentColorHex = hex) } },
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (selected) Icon(Icons.Rounded.Check, null, tint = checkTint, modifier = Modifier.size(19.dp))
