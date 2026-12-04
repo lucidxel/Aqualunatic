@@ -50,6 +50,7 @@ data class AmbientColors(
     val primary: Color = Color(0xFF0A4D68),
     val secondary: Color = Color(0xFF05BFDB),
     val tertiary: Color = Color(0xFF1B1A55),
+    val artworkTop: Color = Color(0xFF101522),
     val artworkBottom: Color = Color(0xFF121826)
 )
 
@@ -257,11 +258,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
                     val bmp = BitmapFactory.decodeStream(stream) ?: return@use
                     val p = Palette.from(bmp).generate()
-                    val stripY = (bmp.height * 0.82f).toInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0))
-                    val stripH = (bmp.height - stripY).coerceAtLeast(1)
-                    val bottomBmp = Bitmap.createBitmap(bmp, 0, stripY, bmp.width, stripH)
-                    val bp = Palette.from(bottomBmp).generate()
-                    val bottomColorInt = bp.getDominantColor(p.getDarkMutedColor(0xFF121826.toInt()))
+                    val topColor = averageStripColor(bmp, 0, (bmp.height * 0.1f).toInt().coerceAtLeast(1))
+                    val bottomStart = (bmp.height * 0.90f).toInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0))
+                    val bottomColor = averageStripColor(bmp, bottomStart, (bmp.height - bottomStart).coerceAtLeast(1))
 
                     _uiState.update {
                         it.copy(
@@ -269,13 +268,36 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                                 primary = Color(p.getDominantColor(0xFF0A4D68.toInt())),
                                 secondary = Color(p.getVibrantColor(0xFF05BFDB.toInt())),
                                 tertiary = Color(p.getDarkMutedColor(0xFF1B1A55.toInt())),
-                                artworkBottom = Color(bottomColorInt)
+                                artworkTop = Color(topColor),
+                                artworkBottom = Color(bottomColor)
                             )
                         )
                     }
                 }
             }
         }
+    }
+
+    private fun averageStripColor(bmp: Bitmap, startY: Int, height: Int): Int {
+        val endY = (startY + height).coerceAtMost(bmp.height)
+        var r = 0L; var g = 0L; var b = 0L; var count = 0L
+        val stepX = (bmp.width / 24).coerceAtLeast(1)
+        val stepY = ((endY - startY) / 8).coerceAtLeast(1)
+        var y = startY
+        while (y < endY) {
+            var x = 0
+            while (x < bmp.width) {
+                val px = bmp.getPixel(x, y)
+                r += android.graphics.Color.red(px)
+                g += android.graphics.Color.green(px)
+                b += android.graphics.Color.blue(px)
+                count++
+                x += stepX
+            }
+            y += stepY
+        }
+        if (count == 0L) return 0xFF121826.toInt()
+        return android.graphics.Color.rgb((r / count).toInt(), (g / count).toInt(), (b / count).toInt())
     }
 
     private fun loadSettings() = AppSettings(
@@ -304,7 +326,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun savePlaylists(list: List<Playlist>) {
         val serialized = list.joinToString("\n") { p ->
-            "${p.id}|${p.name.replace("|", " ")}|${p.trackIds.joinToString(",")}"
+            "${p.id}|${p.name.replace("\vert{}", " ")}\vert{}${p.trackIds.joinToString(",")}"
         }
         prefs.edit().putString("playlists_v1", serialized).apply()
     }
