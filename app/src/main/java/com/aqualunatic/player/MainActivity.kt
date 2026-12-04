@@ -19,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -73,12 +74,12 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
 
     val openNowPlaying: () -> Unit = {
         scope.launch {
-            expandProgress.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
+            expandProgress.animateTo(1f, spring(dampingRatio = 0.84f, stiffness = 360f))
         }
     }
     val closeNowPlaying: () -> Unit = {
         scope.launch {
-            expandProgress.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow))
+            expandProgress.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 380f))
         }
     }
 
@@ -122,6 +123,13 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
             LibraryScreen(
                 state = state,
                 hazeState = hazeState,
+                modifier = Modifier.graphicsLayer {
+                    val p = expandProgress.value.coerceIn(0f, 1f)
+                    val s = 1f - 0.06f * p
+                    scaleX = s
+                    scaleY = s
+                    alpha = 1f - 0.35f * p
+                },
                 onTabSelect = vm::selectTab,
                 onToggleSearch = vm::toggleSearch,
                 onSearchChange = vm::updateSearch,
@@ -144,7 +152,8 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                 onUpdateSettings = vm::updateSettings
             )
 
-            if (state.currentTrack != null && isNowPlayingVisible) {
+            // Всегда в дереве, когда выбран трек — убран фриз первого кадра при свайпе вверх
+            if (state.currentTrack != null) {
                 NowPlayingScreen(
                     state = state,
                     progressFlow = vm.progress,
