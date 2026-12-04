@@ -337,7 +337,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun savePlaylists(list: List<Playlist>) {
         val serialized = list.joinToString(System.lineSeparator()) { p ->
-            "${p.id}|${p.name.replace("\vert{}", " ")}\vert{}${p.trackIds.joinToString(",")}"
+            "${p.id}|${p.name.replace("|", " ")}|${p.trackIds.joinToString(",")}"
         }
         prefs.edit().putString("playlists_v1", serialized).apply()
     }
