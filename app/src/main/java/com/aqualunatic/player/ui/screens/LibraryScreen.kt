@@ -1,9 +1,14 @@
 package com.aqualunatic.player.ui.screens
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -20,14 +25,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -37,12 +46,15 @@ import com.aqualunatic.player.ui.AppSettings
 import com.aqualunatic.player.ui.AppTab
 import com.aqualunatic.player.ui.GlassLevel
 import com.aqualunatic.player.ui.PlayerUiState
+import com.aqualunatic.player.ui.components.ACCENT_MONOCHROME
 import com.aqualunatic.player.ui.components.LiquidGlassSurface
 import com.aqualunatic.player.ui.components.LocalAquaColors
 import com.aqualunatic.player.ui.components.formatDuration
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun LibraryScreen(
@@ -53,6 +65,8 @@ fun LibraryScreen(
     onSearchChange: (String) -> Unit,
     onPlayFromList: (Track, List<Track>, String) -> Unit,
     onMiniPlayerClick: () -> Unit,
+    onMiniPlayerDragDelta: (Float) -> Unit,
+    onMiniPlayerDragEnd: () -> Unit,
     onPlayPauseClick: () -> Unit,
     onNextClick: () -> Unit,
     onPrevClick: () -> Unit,
@@ -62,6 +76,7 @@ fun LibraryScreen(
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
     val theme = LocalAquaColors.current
+    val scope = rememberCoroutineScope()
     var menuExpanded by remember { mutableStateOf(false) }
     var folderDialogTarget by remember { mutableStateOf<FolderInfo?>(null) }
     var selectedGroupTitle by remember { mutableStateOf<String?>(null) }
@@ -106,73 +121,22 @@ fun LibraryScreen(
                         onTrackClick = { onPlayFromList(it, state.queueTracks, state.queueTitle) },
                         onToggleFavorite = onToggleFavorite
                     )
-
-                    AppTab.PLAYLISTS -> PlaylistsPage(
-                        state = state,
-                        hazeState = hazeState,
-                        bottomPadding = bottomPadding,
-                        onOpenGroup = { title, list ->
-                            selectedGroupTitle = title
-                            selectedGroupTracks = list
-                        },
-                        onDeletePlaylist = onDeletePlaylist
-                    )
-
-                    AppTab.ARTISTS -> GroupListPage(
-                        title = "Артисты",
-                        groups = state.artists,
-                        bottomPadding = bottomPadding,
-                        onOpenGroup = { title, list ->
-                            selectedGroupTitle = title
-                            selectedGroupTracks = list
-                        }
-                    )
-
-                    AppTab.ALBUMS -> AlbumsGridPage(
-                        albums = state.albums,
-                        bottomPadding = bottomPadding,
-                        onOpenAlbum = { title, list ->
-                            selectedGroupTitle = title
-                            selectedGroupTracks = list
-                        }
-                    )
-
-                    AppTab.EXPLORER -> ExplorerPage(
-                        folders = state.folders,
-                        hazeState = hazeState,
-                        bottomPadding = bottomPadding,
-                        onOpenFolder = { f ->
-                            selectedGroupTitle = f.name
-                            selectedGroupTracks = f.tracks
-                        },
-                        onAddToPlaylist = { folderDialogTarget = it }
-                    )
-
-                    AppTab.SETTINGS -> SettingsPage(
-                        settings = state.settings,
-                        hazeState = hazeState,
-                        bottomPadding = bottomPadding,
-                        onUpdateSettings = onUpdateSettings
-                    )
+                    AppTab.PLAYLISTS -> PlaylistsPage(state, hazeState, bottomPadding, { t, l -> selectedGroupTitle = t; selectedGroupTracks = l }, onDeletePlaylist)
+                    AppTab.ARTISTS -> GroupListPage("Артисты", state.artists, bottomPadding) { t, l -> selectedGroupTitle = t; selectedGroupTracks = l }
+                    AppTab.ALBUMS -> AlbumsGridPage(state.albums, bottomPadding) { t, l -> selectedGroupTitle = t; selectedGroupTracks = l }
+                    AppTab.EXPLORER -> ExplorerPage(state.folders, hazeState, bottomPadding, { f -> selectedGroupTitle = f.name; selectedGroupTracks = f.tracks }) { folderDialogTarget = it }
+                    AppTab.SETTINGS -> SettingsPage(state.settings, hazeState, bottomPadding, onUpdateSettings)
                 }
             }
         }
 
-        // Всплывающее меню справа над круглой кнопкой
         AnimatedVisibility(
             visible = menuExpanded,
             enter = fadeIn() + scaleIn(initialScale = 0.85f),
             exit = fadeOut() + scaleOut(targetScale = 0.85f),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(end = 16.dp, bottom = 84.dp)
+            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 84.dp)
         ) {
-            LiquidGlassSurface(
-                hazeState = hazeState,
-                shape = RoundedCornerShape(26.dp),
-                modifier = Modifier.width(230.dp)
-            ) {
+            LiquidGlassSurface(hazeState, Modifier.width(230.dp), RoundedCornerShape(26.dp)) {
                 Column(Modifier.padding(10.dp)) {
                     MenuRow(Icons.Rounded.Settings, "Настройки", state.activeTab == AppTab.SETTINGS) {
                         selectedGroupTitle = null; onTabSelect(AppTab.SETTINGS); menuExpanded = false
@@ -180,10 +144,7 @@ fun LibraryScreen(
                     MenuRow(Icons.Rounded.FolderOpen, "Проводник", state.activeTab == AppTab.EXPLORER) {
                         selectedGroupTitle = null; onTabSelect(AppTab.EXPLORER); menuExpanded = false
                     }
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
-                        color = theme.textSecondary.copy(alpha = 0.18f)
-                    )
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp, horizontal = 8.dp), color = theme.textSecondary.copy(0.18f))
                     MenuRow(Icons.Rounded.Person, "Артисты", state.activeTab == AppTab.ARTISTS) {
                         selectedGroupTitle = null; onTabSelect(AppTab.ARTISTS); menuExpanded = false
                     }
@@ -194,18 +155,13 @@ fun LibraryScreen(
             }
         }
 
-        // Нижний стек: Мини-плеер (сдвигается вверх) + Поиск (выезжает снизу) + Панель навигации
         Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             state.currentTrack?.let { current ->
                 var dragX by remember { mutableFloatStateOf(0f) }
-                var dragY by remember { mutableFloatStateOf(0f) }
+                var verticalActive by remember { mutableStateOf(false) }
 
                 LiquidGlassSurface(
                     hazeState = hazeState,
@@ -216,40 +172,38 @@ fun LibraryScreen(
                         .pointerInput(current.id, state.settings.swipeGestures) {
                             detectDragGestures(
                                 onDragEnd = {
-                                    if (dragY < -55f && abs(dragY) > abs(dragX)) {
-                                        onMiniPlayerClick()
-                                    } else if (state.settings.swipeGestures && abs(dragX) > abs(dragY)) {
+                                    if (verticalActive) {
+                                        onMiniPlayerDragEnd()
+                                    } else if (state.settings.swipeGestures) {
                                         if (dragX < -85f) onNextClick() else if (dragX > 85f) onPrevClick()
                                     }
                                     dragX = 0f
-                                    dragY = 0f
+                                    verticalActive = false
                                 },
-                                onDragCancel = { dragX = 0f; dragY = 0f },
+                                onDragCancel = {
+                                    if (verticalActive) onMiniPlayerDragEnd()
+                                    dragX = 0f
+                                    verticalActive = false
+                                },
                                 onDrag = { _, amount ->
-                                    dragX += amount.x
-                                    dragY += amount.y
+                                    if (!verticalActive && abs(amount.y) > abs(amount.x) && amount.y < 0f) {
+                                        verticalActive = true
+                                    }
+                                    if (verticalActive) {
+                                        onMiniPlayerDragDelta(amount.y)
+                                    } else {
+                                        dragX += amount.x
+                                    }
                                 }
                             )
                         }
                         .clickable(onClick = onMiniPlayerClick)
                 ) {
-                    Row(
-                        Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                    Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Box(
-                                Modifier.size(46.dp).clip(CircleShape).background(theme.cardFallback),
-                                contentAlignment = Alignment.Center
-                            ) {
+                            Box(Modifier.size(46.dp).clip(CircleShape).background(theme.cardFallback), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
-                                AsyncImage(
-                                    model = current.albumArtUri,
-                                    contentDescription = current.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                AsyncImage(model = current.albumArtUri, contentDescription = current.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             }
                             Spacer(Modifier.width(12.dp))
                             Column {
@@ -269,27 +223,17 @@ fun LibraryScreen(
                 }
             }
 
-            // Панель поиска выезжает снизу и плавно сдвигает мини-плеер вверх
             AnimatedVisibility(
                 visible = state.searchVisible,
                 enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
                 exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()
             ) {
-                LiquidGlassSurface(
-                    hazeState = hazeState,
-                    shape = RoundedCornerShape(28.dp),
-                    modifier = Modifier.fillMaxWidth().height(54.dp)
-                ) {
-                    Row(
-                        Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().height(54.dp), RoundedCornerShape(28.dp)) {
+                    Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Search, null, tint = theme.accent, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(10.dp))
                         Box(Modifier.weight(1f)) {
-                            if (state.searchQuery.isEmpty()) {
-                                Text("Поиск по текущей очереди...", color = theme.textSecondary, fontSize = 15.sp)
-                            }
+                            if (state.searchQuery.isEmpty()) Text("Поиск по текущей очереди...", color = theme.textSecondary, fontSize = 15.sp)
                             BasicTextField(
                                 value = state.searchQuery,
                                 onValueChange = onSearchChange,
@@ -299,111 +243,143 @@ fun LibraryScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        IconButton(onClick = onToggleSearch) {
-                            Icon(Icons.Rounded.Close, null, tint = theme.textSecondary)
-                        }
+                        IconButton(onClick = onToggleSearch) { Icon(Icons.Rounded.Close, null, tint = theme.textSecondary) }
                     }
                 }
             }
 
-            // Нижняя панель: слева капсула (Поиск/Очередь + Плейлисты), справа кружок Меню
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            // Нижняя панель iOS 26 с перетаскиваемой каплей Liquid Glass
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 val isOnQueue = state.activeTab == AppTab.QUEUE && selectedGroupTitle == null
+                val targetIndex = if (state.activeTab == AppTab.PLAYLISTS) 1f else 0f
+                val dropletPos = remember { Animatable(targetIndex) }
+                var pillWidthPx by remember { mutableFloatStateOf(1f) }
+                var isDraggingPill by remember { mutableStateOf(false) }
 
-                LiquidGlassSurface(
-                    hazeState = hazeState,
-                    shape = RoundedCornerShape(32.dp),
-                    modifier = Modifier.weight(1f).height(58.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Левая кнопка: плавно меняется между «Поиск» (на очереди) и «Очередь» (на других вкладках)
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(24.dp))
-                                .clickable {
-                                    if (isOnQueue) {
-                                        onToggleSearch()
-                                    } else {
-                                        selectedGroupTitle = null
-                                        onTabSelect(AppTab.QUEUE)
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AnimatedContent(
-                                targetState = isOnQueue,
-                                transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.85f)) togetherWith (fadeOut() + scaleOut(targetScale = 0.85f)) },
-                                label = "searchOrQueue"
-                            ) { onQueue ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = if (onQueue) Icons.Rounded.Search else Icons.Rounded.GraphicEq,
-                                        contentDescription = null,
-                                        tint = if ((onQueue && state.searchVisible) || !onQueue) theme.accent else theme.textPrimary,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = if (onQueue) "Поиск" else "Очередь",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (onQueue && state.searchVisible) theme.accent else theme.textPrimary
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(24.dp))
-                                .clickable {
-                                    selectedGroupTitle = null
-                                    onTabSelect(if (state.activeTab == AppTab.PLAYLISTS) AppTab.QUEUE else AppTab.PLAYLISTS)
-                                },
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Rounded.QueueMusic,
-                                null,
-                                tint = if (state.activeTab == AppTab.PLAYLISTS) theme.accent else theme.textPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "Плейлисты",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (state.activeTab == AppTab.PLAYLISTS) theme.accent else theme.textPrimary
-                            )
-                        }
+                LaunchedEffect(targetIndex) {
+                    if (!isDraggingPill) {
+                        dropletPos.animateTo(targetIndex, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
                     }
                 }
 
                 LiquidGlassSurface(
                     hazeState = hazeState,
-                    shape = CircleShape,
-                    modifier = Modifier.size(58.dp).clickable { menuExpanded = !menuExpanded }
+                    shape = RoundedCornerShape(32.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(58.dp)
+                        .onSizeChanged { pillWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { isDraggingPill = true },
+                                onDragEnd = {
+                                    isDraggingPill = false
+                                    val snapTo = if (dropletPos.value >= 0.5f) 1f else 0f
+                                    scope.launch {
+                                        dropletPos.animateTo(snapTo, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
+                                    }
+                                    selectedGroupTitle = null
+                                    onTabSelect(if (snapTo == 1f) AppTab.PLAYLISTS else AppTab.QUEUE)
+                                },
+                                onDragCancel = { isDraggingPill = false },
+                                onHorizontalDrag = { _, delta ->
+                                    scope.launch {
+                                        val half = (pillWidthPx / 2f).coerceAtLeast(1f)
+                                        dropletPos.snapTo((dropletPos.value + delta / half).coerceIn(0f, 1f))
+                                    }
+                                }
+                            )
+                        }
                 ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            if (menuExpanded) Icons.Rounded.Close else Icons.Rounded.Menu,
-                            null,
-                            tint = if (menuExpanded) theme.accent else theme.textPrimary,
-                            modifier = Modifier.size(24.dp)
+                    Box(Modifier.fillMaxSize().padding(5.dp)) {
+                        val halfWidthPx = (pillWidthPx - 10f) / 2f
+                        val dropletFill = if (theme.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.75f)
+                        val dropletBorder = Brush.linearGradient(listOf(Color.White.copy(0.65f), Color.White.copy(0.12f)))
+                        val stretch = if (isDraggingPill) 1.06f else 1f
+
+                        // Капля Liquid Glass
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(0.5f)
+                                .offset { IntOffset((dropletPos.value * halfWidthPx).roundToInt(), 0) }
+                                .graphicsLayer { scaleX = stretch; scaleY = if (isDraggingPill) 0.96f else 1f }
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(dropletFill)
+                                .border(0.8.dp, dropletBorder, RoundedCornerShape(26.dp))
                         )
+
+                        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(26.dp))
+                                    .clickable {
+                                        if (isOnQueue) onToggleSearch()
+                                        else {
+                                            selectedGroupTitle = null
+                                            onTabSelect(AppTab.QUEUE)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AnimatedContent(
+                                    targetState = isOnQueue,
+                                    transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.85f)) togetherWith (fadeOut() + scaleOut(targetScale = 0.85f)) },
+                                    label = "searchOrQueue"
+                                ) { onQueue ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            if (onQueue) Icons.Rounded.Search else Icons.Rounded.GraphicEq,
+                                            null,
+                                            tint = if ((onQueue && state.searchVisible) || !onQueue) theme.accent else theme.textPrimary,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(
+                                            if (onQueue) "Поиск" else "Очередь",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (onQueue && state.searchVisible) theme.accent else theme.textPrimary
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(26.dp))
+                                    .clickable {
+                                        selectedGroupTitle = null
+                                        onTabSelect(if (state.activeTab == AppTab.PLAYLISTS) AppTab.QUEUE else AppTab.PLAYLISTS)
+                                    },
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Rounded.QueueMusic,
+                                    null,
+                                    tint = if (state.activeTab == AppTab.PLAYLISTS) theme.accent else theme.textPrimary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    "Плейлисты",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (state.activeTab == AppTab.PLAYLISTS) theme.accent else theme.textPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                LiquidGlassSurface(hazeState, Modifier.size(58.dp).clickable { menuExpanded = !menuExpanded }, CircleShape) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(if (menuExpanded) Icons.Rounded.Close else Icons.Rounded.Menu, null, tint = if (menuExpanded) theme.accent else theme.textPrimary, modifier = Modifier.size(24.dp))
                     }
                 }
             }
@@ -426,12 +402,8 @@ fun LibraryScreen(
                     }
                 }
             },
-            confirmButton = {
-                Button(onClick = { onAddFolderToPlaylist(newName, folder.tracks); folderDialogTarget = null }) { Text("Сохранить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { folderDialogTarget = null }) { Text("Отмена") }
-            }
+            confirmButton = { Button(onClick = { onAddFolderToPlaylist(newName, folder.tracks); folderDialogTarget = null }) { Text("Сохранить") } },
+            dismissButton = { TextButton(onClick = { folderDialogTarget = null }) { Text("Отмена") } }
         )
     }
 }
@@ -439,10 +411,7 @@ fun LibraryScreen(
 @Composable
 private fun MenuRow(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
     val theme = LocalAquaColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = if (selected) theme.accent else theme.textPrimary, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(12.dp))
         Text(label, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = if (selected) theme.accent else theme.textPrimary)
@@ -450,26 +419,13 @@ private fun MenuRow(icon: ImageVector, label: String, selected: Boolean, onClick
 }
 
 @Composable
-private fun TrackListPage(
-    title: String,
-    subtitle: String,
-    tracks: List<Track>,
-    currentId: Long?,
-    favoriteIds: Set<Long>,
-    bottomPadding: androidx.compose.ui.unit.Dp,
-    onBack: (() -> Unit)?,
-    onTrackClick: (Track) -> Unit,
-    onToggleFavorite: (Long) -> Unit
-) {
+private fun TrackListPage(title: String, subtitle: String, tracks: List<Track>, currentId: Long?, favoriteIds: Set<Long>, bottomPadding: androidx.compose.ui.unit.Dp, onBack: (() -> Unit)?, onTrackClick: (Track) -> Unit, onToggleFavorite: (Long) -> Unit) {
     val theme = LocalAquaColors.current
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
         item {
             Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
                 if (onBack != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onBack).padding(vertical = 4.dp)
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onBack).padding(vertical = 4.dp)) {
                         Icon(Icons.Rounded.ArrowBackIosNew, null, tint = theme.accent, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Назад", color = theme.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -484,30 +440,16 @@ private fun TrackListPage(
             }
         }
         if (tracks.isEmpty()) {
-            item {
-                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
-                    Text("Треки не найдены", color = theme.textSecondary)
-                }
-            }
+            item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { Text("Треки не найдены", color = theme.textSecondary) } }
         } else {
             items(tracks, key = { it.id }) { track ->
                 val active = currentId == track.id
                 val fav = track.id in favoriteIds
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { onTrackClick(track) }.padding(horizontal = 20.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(theme.cardFallback),
-                        contentAlignment = Alignment.Center
-                    ) {
+                Row(modifier = Modifier.fillMaxWidth().clickable { onTrackClick(track) }.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(theme.cardFallback), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
                         AsyncImage(model = track.albumArtUri, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        if (active) {
-                            Box(Modifier.fillMaxSize().background(Color.Black.copy(0.45f)), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.GraphicEq, null, tint = theme.accent)
-                            }
-                        }
+                        if (active) Box(Modifier.fillMaxSize().background(Color.Black.copy(0.45f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.GraphicEq, null, tint = theme.accent) }
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
@@ -524,49 +466,26 @@ private fun TrackListPage(
 }
 
 @Composable
-private fun PlaylistsPage(
-    state: PlayerUiState,
-    hazeState: HazeState,
-    bottomPadding: androidx.compose.ui.unit.Dp,
-    onOpenGroup: (String, List<Track>) -> Unit,
-    onDeletePlaylist: (String) -> Unit
-) {
+private fun PlaylistsPage(state: PlayerUiState, hazeState: HazeState, bottomPadding: androidx.compose.ui.unit.Dp, onOpenGroup: (String, List<Track>) -> Unit, onDeletePlaylist: (String) -> Unit) {
     val theme = LocalAquaColors.current
     val favTracks = state.allTracks.filter { it.id in state.favoriteIds }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
-        item {
-            Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
-                Text("Плейлисты", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
-            }
-        }
+        item { Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) { Text("Плейлисты", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary) } }
         item {
             PlaylistCard(hazeState, "Все треки", "${state.allTracks.size} треков", Icons.Rounded.LibraryMusic) { onOpenGroup("Все треки", state.allTracks) }
             PlaylistCard(hazeState, "Избранное", "${favTracks.size} треков", Icons.Rounded.Favorite) { onOpenGroup("Избранное", favTracks) }
         }
         items(state.playlists, key = { it.id }) { pl ->
             val tracks = state.allTracks.filter { it.id in pl.trackIds }
-            PlaylistCard(hazeState, pl.name, "${tracks.size} треков", Icons.Rounded.QueueMusic, onDelete = { onDeletePlaylist(pl.id) }) {
-                onOpenGroup(pl.name, tracks)
-            }
+            PlaylistCard(hazeState, pl.name, "${tracks.size} треков", Icons.Rounded.QueueMusic, onDelete = { onDeletePlaylist(pl.id) }) { onOpenGroup(pl.name, tracks) }
         }
     }
 }
 
 @Composable
-private fun PlaylistCard(
-    hazeState: HazeState,
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    onDelete: (() -> Unit)? = null,
-    onClick: () -> Unit
-) {
+private fun PlaylistCard(hazeState: HazeState, title: String, subtitle: String, icon: ImageVector, onDelete: (() -> Unit)? = null, onClick: () -> Unit) {
     val theme = LocalAquaColors.current
-    LiquidGlassSurface(
-        hazeState = hazeState,
-        shape = RoundedCornerShape(22.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clickable(onClick = onClick)
-    ) {
+    LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clickable(onClick = onClick), RoundedCornerShape(22.dp)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = theme.accent, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(14.dp))
@@ -574,9 +493,7 @@ private fun PlaylistCard(
                 Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = theme.textPrimary)
                 Text(subtitle, fontSize = 13.sp, color = theme.textSecondary)
             }
-            if (onDelete != null) {
-                IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, null, tint = theme.textSecondary) }
-            }
+            if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, null, tint = theme.textSecondary) }
         }
     }
 }
@@ -586,17 +503,11 @@ private fun GroupListPage(title: String, groups: Map<String, List<Track>>, botto
     val theme = LocalAquaColors.current
     val keys = groups.keys.toList()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
-        item {
-            Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
-                Text(title, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
-            }
-        }
+        item { Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) { Text(title, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary) } }
         items(keys) { key ->
             val list = groups[key].orEmpty()
             Row(modifier = Modifier.fillMaxWidth().clickable { onOpenGroup(key, list) }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(46.dp).clip(CircleShape).background(theme.cardFallback), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Person, null, tint = theme.accent)
-                }
+                Box(Modifier.size(46.dp).clip(CircleShape).background(theme.cardFallback), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Person, null, tint = theme.accent) }
                 Spacer(Modifier.width(14.dp))
                 Column {
                     Text(key, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = theme.textPrimary)
@@ -612,15 +523,8 @@ private fun AlbumsGridPage(albums: Map<String, List<Track>>, bottomPadding: andr
     val theme = LocalAquaColors.current
     val entries = albums.entries.toList()
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
-            Text("Альбомы", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
-        }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomPadding),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+        Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) { Text("Альбомы", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary) }
+        LazyVerticalGrid(columns = GridCells.Fixed(2), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomPadding), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(entries) { (albumName, tracks) ->
                 Column(Modifier.clickable { onOpenAlbum(albumName, tracks) }) {
                     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(theme.cardFallback), contentAlignment = Alignment.Center) {
@@ -655,9 +559,7 @@ private fun ExplorerPage(folders: List<FolderInfo>, hazeState: HazeState, bottom
                         Text(folder.name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
                         Text("${folder.tracks.size} треков • ${folder.path}", fontSize = 12.sp, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = { onAddToPlaylist(folder) }) {
-                        Icon(Icons.Rounded.PlaylistAdd, "В плейлист", tint = theme.accent)
-                    }
+                    IconButton(onClick = { onAddToPlaylist(folder) }) { Icon(Icons.Rounded.PlaylistAdd, "В плейлист", tint = theme.accent) }
                 }
             }
         }
@@ -667,14 +569,10 @@ private fun ExplorerPage(folders: List<FolderInfo>, hazeState: HazeState, bottom
 @Composable
 private fun SettingsPage(settings: AppSettings, hazeState: HazeState, bottomPadding: androidx.compose.ui.unit.Dp, onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit) {
     val theme = LocalAquaColors.current
-    val accents = listOf(0xFFFA2D48L, 0xFF64D2FFL, 0xFF30D158L, 0xFFBF5AF2L, 0xFFFF9F0AL)
+    val accents = listOf(ACCENT_MONOCHROME, 0xFFFA2D48L, 0xFF64D2FFL, 0xFF30D158L, 0xFFBF5AF2L, 0xFFFF9F0AL)
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
-        item {
-            Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
-                Text("Настройки", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
-            }
-        }
+        item { Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) { Text("Настройки", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary) } }
         item {
             LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
                 Column(Modifier.padding(18.dp)) {
@@ -689,7 +587,7 @@ private fun SettingsPage(settings: AppSettings, hazeState: HazeState, bottomPadd
                                     .clickable { onUpdateSettings { it.copy(isDarkTheme = dark) } }
                                     .padding(vertical = 12.dp),
                                 contentAlignment = Alignment.Center
-                            ) { Text(label, color = if (selected) Color.White else theme.textPrimary, fontWeight = FontWeight.Medium) }
+                            ) { Text(label, color = if (selected) theme.onAccent else theme.textPrimary, fontWeight = FontWeight.Medium) }
                         }
                     }
                 }
@@ -708,7 +606,7 @@ private fun SettingsPage(settings: AppSettings, hazeState: HazeState, bottomPadd
                                     .clickable { onUpdateSettings { it.copy(glassLevel = level) } }
                                     .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center
-                            ) { Text(level.label, fontSize = 12.sp, color = if (selected) Color.White else theme.textPrimary, fontWeight = FontWeight.Medium) }
+                            ) { Text(level.label, fontSize = 12.sp, color = if (selected) theme.onAccent else theme.textPrimary, fontWeight = FontWeight.Medium) }
                         }
                     }
                 }
@@ -721,11 +619,18 @@ private fun SettingsPage(settings: AppSettings, hazeState: HazeState, bottomPadd
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         accents.forEach { hex ->
                             val selected = settings.accentColorHex == hex
+                            val isMono = hex == ACCENT_MONOCHROME
+                            val circleColor = if (isMono) (if (theme.isDark) Color.White else Color(0xFF101218)) else Color(hex)
+                            val checkTint = if (isMono && theme.isDark) Color.Black else Color.White
+
                             Box(
-                                modifier = Modifier.size(40.dp).clip(CircleShape).background(Color(hex))
+                                modifier = Modifier.size(38.dp).clip(CircleShape).background(circleColor)
+                                    .border(1.dp, theme.textSecondary.copy(0.3f), CircleShape)
                                     .clickable { onUpdateSettings { it.copy(accentColorHex = hex) } },
                                 contentAlignment = Alignment.Center
-                            ) { if (selected) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(20.dp)) }
+                            ) {
+                                if (selected) Icon(Icons.Rounded.Check, null, tint = checkTint, modifier = Modifier.size(19.dp))
+                            }
                         }
                     }
                 }
@@ -736,7 +641,7 @@ private fun SettingsPage(settings: AppSettings, hazeState: HazeState, bottomPadd
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f)) {
                             Text("Динамический фон из обложки", fontWeight = FontWeight.Medium, color = theme.textPrimary)
-                            Text("Подстраивать градиент под текущий трек", fontSize = 12.sp, color = theme.textSecondary)
+                            Text("Лёгкий градиент под текущий трек", fontSize = 12.sp, color = theme.textSecondary)
                         }
                         Switch(checked = settings.dynamicBackground, onCheckedChange = { v -> onUpdateSettings { it.copy(dynamicBackground = v) } })
                     }
