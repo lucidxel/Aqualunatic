@@ -2,6 +2,7 @@ package com.aqualunatic.player.ui
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
@@ -13,6 +14,8 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.palette.graphics.Palette
 import com.aqualunatic.player.data.MusicRepository
+import com.aqualunatic.player.model.FolderInfo
+import com.aqualunatic.player.model.Playlist
 import com.aqualunatic.player.model.Track
 import com.aqualunatic.player.service.PlaybackService
 import com.google.common.util.concurrent.ListenableFuture
@@ -24,6 +27,24 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class GlassLevel(val label: String) {
+    TRANSPARENT("Прозрачный"),
+    STANDARD("Стандартный"),
+    FROSTED("Матовый")
+}
+
+enum class AppTab {
+    QUEUE, PLAYLISTS, ARTISTS, ALBUMS, EXPLORER, SETTINGS
+}
+
+data class AppSettings(
+    val isDarkTheme: Boolean = true,
+    val glassLevel: GlassLevel = GlassLevel.STANDARD,
+    val accentColorHex: Long = 0xFFFA2D48,
+    val dynamicBackground: Boolean = true,
+    val swipeGestures: Boolean = true
+)
+
 data class AmbientColors(
     val primary: Color = Color(0xFF0A4D68),
     val secondary: Color = Color(0xFF05BFDB),
@@ -31,7 +52,13 @@ data class AmbientColors(
 )
 
 data class PlayerUiState(
-    val tracks: List<Track> = emptyList(),
+    val allTracks: List<Track> = emptyList(),
+    val queueTracks: List<Track> = emptyList(),
+    val queueTitle: String = "Очередь",
+    val playlists: List<Playlist> = emptyList(),
+    val favoriteIds: Set<Long> = emptySet(),
+    val activeTab: AppTab = AppTab.QUEUE,
+    val searchVisible: Boolean = false,
     val searchQuery: String = "",
     val currentTrack: Track? = null,
     val isPlaying: Boolean = false,
@@ -40,19 +67,32 @@ data class PlayerUiState(
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val ambientColors: AmbientColors = AmbientColors(),
+    val settings: AppSettings = AppSettings(),
     val isLoading: Boolean = false
 ) {
-    val filteredTracks: List<Track>
-        get() = if (searchQuery.isBlank()) tracks else tracks.filter {
+    val filteredQueue: List<Track>
+        get() = if (searchQuery.isBlank()) queueTracks else queueTracks.filter {
             it.title.contains(searchQuery, true) ||
                 it.artist.contains(searchQuery, true) ||
                 it.album.contains(searchQuery, true)
         }
+
+    val folders: List<FolderInfo>
+        get() = allTracks.groupBy { it.folderPath }.map { (path, list) ->
+            FolderInfo(path = path, name = list.first().folderName, tracks = list)
+        }.sortedBy { it.name.lowercase() }
+
+    val artists: Map<String, List<Track>>
+        get() = allTracks.groupBy { it.artist }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+
+    val albums: Map<String, List<Track>>
+        get() = allTracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
 }
 
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("aqualunatic_prefs", Context.MODE_PRIVATE)
     private val repo = MusicRepository(app)
-    private val _uiState = MutableStateFlow(PlayerUiState())
+    private val _uiState = MutableStateFlow(PlayerUiState(settings = loadSettings(), favoriteIds = loadFavorites(), playlists = loadPlaylists()))
     val uiState = _uiState.asStateFlow()
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -68,7 +108,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                         val id = item?.mediaId?.toLongOrNull()
-                        val track = _uiState.value.tracks.find { it.id == id }
+                        val track = _uiState.value.allTracks.find { it.id == id }
                         _uiState.update {
                             it.copy(currentTrack = track, durationMs = ctrl.duration.coerceAtLeast(track?.durationMs ?: 0L))
                         }
@@ -96,7 +136,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                 }
-                delay(400)
+                delay(350)
             }
         }
     }
@@ -106,15 +146,26 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val loaded = repo.loadTracks()
         _uiState.update { s ->
             val activeId = controller?.currentMediaItem?.mediaId?.toLongOrNull()
-            s.copy(tracks = loaded, currentTrack = s.currentTrack ?: loaded.find { it.id == activeId }, isLoading = false)
+            val q = if (s.queueTracks.isEmpty()) loaded else s.queueTracks
+            s.copy(
+                allTracks = loaded,
+                queueTracks = q,
+                currentTrack = s.currentTrack ?: loaded.find { it.id == activeId },
+                isLoading = false
+            )
         }
+    }
+
+    fun selectTab(tab: AppTab) = _uiState.update { it.copy(activeTab = tab) }
+
+    fun toggleSearch() = _uiState.update {
+        it.copy(searchVisible = !it.searchVisible, searchQuery = if (it.searchVisible) "" else it.searchQuery)
     }
 
     fun updateSearch(q: String) = _uiState.update { it.copy(searchQuery = q) }
 
-    fun playTrack(track: Track) {
+    fun playFromList(track: Track, list: List<Track>, title: String = "Очередь") {
         val ctrl = controller ?: return
-        val list = _uiState.value.tracks
         val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         val items = list.map { t ->
             MediaItem.Builder().setMediaId(t.id.toString()).setUri(t.contentUri).setMediaMetadata(
@@ -125,8 +176,55 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         ctrl.setMediaItems(items, idx, 0L)
         ctrl.prepare()
         ctrl.play()
-        _uiState.update { it.copy(currentTrack = track, durationMs = track.durationMs) }
+        _uiState.update { it.copy(queueTracks = list, queueTitle = title, currentTrack = track, durationMs = track.durationMs) }
         extractPalette(track)
+    }
+
+    fun toggleFavorite(trackId: Long) {
+        _uiState.update { state ->
+            val next = if (trackId in state.favoriteIds) state.favoriteIds - trackId else state.favoriteIds + trackId
+            prefs.edit().putStringSet("favorites", next.map { it.toString() }.toSet()).apply()
+            state.copy(favoriteIds = next)
+        }
+    }
+
+    fun addTracksToPlaylist(playlistName: String, tracks: List<Track>) {
+        if (playlistName.isBlank() || tracks.isEmpty()) return
+        val ids = tracks.map { it.id }
+        _uiState.update { state ->
+            val existing = state.playlists.find { it.name.equals(playlistName.trim(), ignoreCase = true) }
+            val updated = if (existing != null) {
+                state.playlists.map {
+                    if (it.id == existing.id) it.copy(trackIds = (it.trackIds + ids).distinct()) else it
+                }
+            } else {
+                state.playlists + Playlist(id = System.currentTimeMillis().toString(), name = playlistName.trim(), trackIds = ids)
+            }
+            savePlaylists(updated)
+            state.copy(playlists = updated)
+        }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        _uiState.update { state ->
+            val updated = state.playlists.filterNot { it.id == playlistId }
+            savePlaylists(updated)
+            state.copy(playlists = updated)
+        }
+    }
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        _uiState.update { state ->
+            val next = transform(state.settings)
+            prefs.edit()
+                .putBoolean("dark_theme", next.isDarkTheme)
+                .putString("glass_level", next.glassLevel.name)
+                .putLong("accent_hex", next.accentColorHex)
+                .putBoolean("dynamic_bg", next.dynamicBackground)
+                .putBoolean("swipe_gestures", next.swipeGestures)
+                .apply()
+            state.copy(settings = next)
+        }
     }
 
     fun togglePlayPause() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
@@ -163,6 +261,37 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    private fun loadSettings() = AppSettings(
+        isDarkTheme = prefs.getBoolean("dark_theme", true),
+        glassLevel = runCatching { GlassLevel.valueOf(prefs.getString("glass_level", GlassLevel.STANDARD.name)!!) }.getOrDefault(GlassLevel.STANDARD),
+        accentColorHex = prefs.getLong("accent_hex", 0xFFFA2D48),
+        dynamicBackground = prefs.getBoolean("dynamic_bg", true),
+        swipeGestures = prefs.getBoolean("swipe_gestures", true)
+    )
+
+    private fun loadFavorites(): Set<Long> =
+        prefs.getStringSet("favorites", emptySet())?.mapNotNull { it.toLongOrNull() }?.toSet() ?: emptySet()
+
+    private fun loadPlaylists(): List<Playlist> {
+        val raw = prefs.getString("playlists_v1", "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.split("\n").mapNotNull { line ->
+            val parts = line.split("|")
+            if (parts.size < 3) null else Playlist(
+                id = parts[0],
+                name = parts[1],
+                trackIds = parts[2].split(",").mapNotNull { it.toLongOrNull() }
+            )
+        }
+    }
+
+    private fun savePlaylists(list: List<Playlist>) {
+        val serialized = list.joinToString("\n") { p ->
+            "${p.id}|${p.name.replace("|", " ")}|${p.trackIds.joinToString(",")}"
+        }
+        prefs.edit().putString("playlists_v1", serialized).apply()
     }
 
     override fun onCleared() {
