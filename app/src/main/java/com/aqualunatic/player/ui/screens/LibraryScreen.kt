@@ -617,12 +617,30 @@ private fun ExplorerPage(folders: List<FolderInfo>, bottomPadding: androidx.comp
 @Composable
 private fun SettingsPage(settings: AppSettings, bottomPadding: androidx.compose.ui.unit.Dp, onBack: () -> Unit, onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit) {
     val theme = LocalAquaColors.current
-    // Стильные сдержанные акценты вместо кислотных
     val accents = listOf(ACCENT_MONOCHROME, 0xFFE54868L, 0xFF5AC8FAL, 0xFF6E7BF2L, 0xFF9D7BF2L, 0xFF3EC995L)
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
         item { BackHeader("Настройки", onBack = onBack) }
         item {
+            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
+                Column(Modifier.padding(18.dp)) {
+                    Text("Дизайн Now Playing", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        com.aqualunatic.player.ui.NowPlayingStyle.entries.forEach { style ->
+                            val selected = settings.nowPlayingStyle == style
+                            Box(
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                                    .background(if (selected) theme.accent else theme.textSecondary.copy(0.14f))
+                                    .bounceClick(0.95f) { onUpdateSettings { it.copy(nowPlayingStyle = style) } }
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Text(style.label, color = if (selected) theme.onAccent else theme.textPrimary, fontWeight = FontWeight.Medium) }
+                        }
+                    }
+                }
+            }
+
             GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
                 Column(Modifier.padding(18.dp)) {
                     Text("Тема оформления", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
@@ -687,6 +705,13 @@ private fun SettingsPage(settings: AppSettings, bottomPadding: androidx.compose.
 
             GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Ползунок громкости", fontWeight = FontWeight.Medium, color = theme.textPrimary)
+                            Text("Показывать регулятор громкости в Now Playing", fontSize = 12.sp, color = theme.textSecondary)
+                        }
+                        Switch(checked = settings.showVolumeSlider, onCheckedChange = { v -> onUpdateSettings { it.copy(showVolumeSlider = v) } })
+                    }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f)) {
                             Text("Динамический фон из обложки", fontWeight = FontWeight.Medium, color = theme.textPrimary)
