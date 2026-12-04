@@ -8,7 +8,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -27,6 +26,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -37,6 +37,7 @@ import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import com.aqualunatic.player.ui.PlayerUiState
 import com.aqualunatic.player.ui.components.LocalAquaColors
+import com.aqualunatic.player.ui.components.bounceClick
 import com.aqualunatic.player.ui.components.formatDuration
 import kotlinx.coroutines.launch
 
@@ -63,29 +64,33 @@ fun NowPlayingScreen(
     var draggingSlider by remember { mutableStateOf(false) }
     var sliderPos by remember { mutableFloatStateOf(0f) }
 
-    val bottomColor by animateColorAsState(
-        targetValue = state.ambientColors.artworkBottom,
-        animationSpec = tween(650),
-        label = "bottomColor"
-    )
-    val deepBottomColor = lerp(bottomColor, Color(0xFF06070B), 0.50f)
+    val topColor by animateColorAsState(state.ambientColors.artworkTop, tween(600), label = "topColor")
+    val bottomColor by animateColorAsState(state.ambientColors.artworkBottom, tween(600), label = "bottomColor")
+    val lowerEndColor = lerp(bottomColor, Color(0xFF0A0B10), 0.18f)
 
-    val p = expandProgress.value.coerceIn(0f, 1f)
-    val corner = ((1f - p) * 34f).dp
-    val scale = 0.94f + 0.06f * p
+    val isBright = bottomColor.luminance() > 0.58f
+    val fgPrimary = if (isBright) Color(0xFF101218) else Color.White
+    val fgSecondary = if (isBright) Color(0xFF101218).copy(0.68f) else Color.White.copy(0.72f)
     val isFav = track.id in state.favoriteIds
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
+                val p = expandProgress.value.coerceIn(0f, 1f)
                 translationY = (1f - p) * screenHeightPx
-                scaleX = scale
-                scaleY = scale
+                val s = 0.94f + 0.06f * p
+                scaleX = s
+                scaleY = s
                 alpha = (p * 3f).coerceIn(0f, 1f)
             }
-            .clip(RoundedCornerShape(corner))
-            .background(Brush.verticalGradient(listOf(bottomColor, deepBottomColor)))
+            .background(
+                Brush.verticalGradient(
+                    0.0f to topColor,
+                    0.55f to bottomColor,
+                    1.0f to lowerEndColor
+                )
+            )
             .pointerInput(screenHeightPx) {
                 detectVerticalDragGestures(
                     onDragEnd = {
@@ -114,11 +119,11 @@ fun NowPlayingScreen(
                     .width(42.dp)
                     .height(5.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.48f))
-                    .clickable(onClick = onCollapse)
+                    .background(fgPrimary.copy(alpha = 0.35f))
+                    .bounceClick(0.9f, onCollapse)
             )
 
-            // Чёткая обложка без размытия, её нижняя часть плавно переходит в градиент ниже
+            // Чёткая обложка, плавно переходящая в нижний градиент экрана как единое целое
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -127,18 +132,15 @@ fun NowPlayingScreen(
                         if (!state.settings.swipeGestures) return@pointerInput
                         detectHorizontalDragGestures(
                             onDragEnd = {
-                                if (dragH < -95f) onNext() else if (dragH > 95f) onPrevious()
+                                if (dragH < -90f) onNext() else if (dragH > 90f) onPrevious()
                                 dragH = 0f
                             },
                             onHorizontalDrag = { _, amount -> dragH += amount }
                         )
                     }
             ) {
-                Box(
-                    modifier = Modifier.fillMaxSize().background(Color.Black.copy(0.20f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(0.45f), modifier = Modifier.size(84.dp))
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.MusicNote, null, tint = fgSecondary, modifier = Modifier.size(84.dp))
                     AsyncImage(
                         model = track.albumArtUri,
                         contentDescription = track.title,
@@ -147,12 +149,19 @@ fun NowPlayingScreen(
                     )
                 }
 
-                // Лёгкий плавный переход границы обложки в градиент фона (без замыливания самой обложки)
+                // Мягкое слияние верхней и нижней границ обложки с фоновым градиентом
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(24.dp)
+                        .background(Brush.verticalGradient(listOf(topColor, Color.Transparent)))
+                )
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(84.dp)
                         .background(Brush.verticalGradient(listOf(Color.Transparent, bottomColor)))
                 )
             }
@@ -170,15 +179,15 @@ fun NowPlayingScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(track.title, fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.title, fontSize = 23.sp, fontWeight = FontWeight.Bold, color = fgPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(3.dp))
-                        Text("${track.artist} — ${track.album}", fontSize = 15.sp, color = Color.White.copy(0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${track.artist} — ${track.album}", fontSize = 15.sp, color = fgSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     IconButton(onClick = { onToggleFavorite(track.id) }) {
                         Icon(
                             if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             null,
-                            tint = if (isFav) theme.accent else Color.White.copy(0.75f),
+                            tint = if (isFav) theme.accent else fgSecondary,
                             modifier = Modifier.size(26.dp)
                         )
                     }
@@ -193,14 +202,14 @@ fun NowPlayingScreen(
                         onValueChangeFinished = { draggingSlider = false; onSeek(sliderPos.toLong()) },
                         valueRange = 0f..dur,
                         colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
-                            inactiveTrackColor = Color.White.copy(0.25f)
+                            thumbColor = fgPrimary,
+                            activeTrackColor = fgPrimary,
+                            inactiveTrackColor = fgPrimary.copy(0.24f)
                         )
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(formatDuration(value.toLong()), fontSize = 12.sp, color = Color.White.copy(0.68f))
-                        Text(formatDuration(state.durationMs), fontSize = 12.sp, color = Color.White.copy(0.68f))
+                        Text(formatDuration(value.toLong()), fontSize = 12.sp, color = fgSecondary)
+                        Text(formatDuration(state.durationMs), fontSize = 12.sp, color = fgSecondary)
                     }
                 }
 
@@ -210,22 +219,22 @@ fun NowPlayingScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onToggleShuffle, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Rounded.Shuffle, null, tint = if (state.shuffleEnabled) theme.accent else Color.White.copy(0.68f), modifier = Modifier.size(24.dp))
+                        Icon(Icons.Rounded.Shuffle, null, tint = if (state.shuffleEnabled) theme.accent else fgSecondary, modifier = Modifier.size(24.dp))
                     }
                     BounceIconButton(onClick = onPrevious) {
-                        Icon(Icons.Rounded.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(50.dp))
+                        Icon(Icons.Rounded.SkipPrevious, null, tint = fgPrimary, modifier = Modifier.size(50.dp))
                     }
                     BounceIconButton(onClick = onPlayPause) {
-                        Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(68.dp))
+                        Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = fgPrimary, modifier = Modifier.size(68.dp))
                     }
                     BounceIconButton(onClick = onNext) {
-                        Icon(Icons.Rounded.SkipNext, null, tint = Color.White, modifier = Modifier.size(50.dp))
+                        Icon(Icons.Rounded.SkipNext, null, tint = fgPrimary, modifier = Modifier.size(50.dp))
                     }
                     IconButton(onClick = onCycleRepeat, modifier = Modifier.size(48.dp)) {
                         Icon(
                             if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                             null,
-                            tint = if (state.repeatMode != Player.REPEAT_MODE_OFF) theme.accent else Color.White.copy(0.68f),
+                            tint = if (state.repeatMode != Player.REPEAT_MODE_OFF) theme.accent else fgSecondary,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -246,7 +255,7 @@ private fun BounceIconButton(onClick: () -> Unit, content: @Composable () -> Uni
             .size(72.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(CircleShape)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .bounceClick(0.84f, onClick),
         contentAlignment = Alignment.Center
     ) { content() }
 }
