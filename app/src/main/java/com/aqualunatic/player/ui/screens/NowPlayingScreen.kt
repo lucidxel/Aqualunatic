@@ -4,16 +4,16 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -75,16 +75,27 @@ fun NowPlayingScreen(
     val fgSecondary = if (isBright) Color(0xFF101218).copy(0.68f) else Color.White.copy(0.72f)
     val isFav = track.id in state.favoriteIds
 
+    val artScale by animateFloatAsState(
+        targetValue = if (state.isPlaying) 1f else 0.92f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "artScale"
+    )
+    val artCorner by animateDpAsState(
+        targetValue = if (state.isPlaying) 0.dp else 22.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "artCorner"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
                 val p = expandProgress.value.coerceIn(0f, 1f)
                 translationY = (1f - p) * screenHeightPx
-                val s = 0.94f + 0.06f * p
+                val s = 0.88f + 0.12f * p
                 scaleX = s
                 scaleY = s
-                alpha = (p * 3f).coerceIn(0f, 1f)
+                alpha = (p * 4f).coerceIn(0f, 1f)
             }
             .background(
                 Brush.verticalGradient(
@@ -99,7 +110,7 @@ fun NowPlayingScreen(
                     onDragStart = { velocityTracker.resetTracking() },
                     onDragEnd = {
                         val velY = velocityTracker.calculateVelocity().y
-                        if (velY > 750f || expandProgress.value < 0.78f) onCollapse() else onExpand()
+                        if (velY > 650f || expandProgress.value < 0.78f) onCollapse() else onExpand()
                     },
                     onDragCancel = { onExpand() },
                     onVerticalDrag = { change, amount ->
@@ -133,6 +144,8 @@ fun NowPlayingScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1.02f)
+                    .graphicsLayer { scaleX = artScale; scaleY = artScale }
+                    .clip(RoundedCornerShape(artCorner))
                     .pointerInput(track.id, state.settings.swipeGestures) {
                         if (!state.settings.swipeGestures) return@pointerInput
                         detectHorizontalDragGestures(
@@ -197,7 +210,6 @@ fun NowPlayingScreen(
                     }
                 }
 
-                // Слайдер изолирован от остального дерева — перерисовывается только он
                 ProgressSliderSection(
                     progressFlow = progressFlow,
                     fallbackDurationMs = track.durationMs,
@@ -214,13 +226,13 @@ fun NowPlayingScreen(
                     IconButton(onClick = onToggleShuffle, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Rounded.Shuffle, null, tint = if (state.shuffleEnabled) theme.accent else fgSecondary, modifier = Modifier.size(24.dp))
                     }
-                    BounceIconButton(onClick = onPrevious) {
+                    Box(Modifier.size(72.dp).clip(CircleShape).bounceClick(0.84f, onPrevious), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.SkipPrevious, null, tint = fgPrimary, modifier = Modifier.size(50.dp))
                     }
-                    BounceIconButton(onClick = onPlayPause) {
+                    Box(Modifier.size(76.dp).clip(CircleShape).bounceClick(0.82f, onPlayPause), contentAlignment = Alignment.Center) {
                         Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = fgPrimary, modifier = Modifier.size(68.dp))
                     }
-                    BounceIconButton(onClick = onNext) {
+                    Box(Modifier.size(72.dp).clip(CircleShape).bounceClick(0.84f, onNext), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.SkipNext, null, tint = fgPrimary, modifier = Modifier.size(50.dp))
                     }
                     IconButton(onClick = onCycleRepeat, modifier = Modifier.size(48.dp)) {
@@ -270,19 +282,4 @@ private fun ProgressSliderSection(
             Text(formatDuration(dur.toLong()), fontSize = 12.sp, color = fgSecondary)
         }
     }
-}
-
-@Composable
-private fun BounceIconButton(onClick: () -> Unit, content: @Composable () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.84f else 1f, spring(stiffness = Spring.StiffnessMedium), label = "btnScale")
-    Box(
-        modifier = Modifier
-            .size(72.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(CircleShape)
-            .bounceClick(0.84f, onClick),
-        contentAlignment = Alignment.Center
-    ) { content() }
 }
