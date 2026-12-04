@@ -1,8 +1,7 @@
 package com.aqualunatic.player.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -15,7 +14,6 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -27,9 +25,12 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.hazeGlass
 
+const val ACCENT_MONOCHROME = -1L
+
 data class AqualunaticColors(
     val isDark: Boolean,
     val accent: Color,
+    val onAccent: Color,
     val background: Color,
     val textPrimary: Color,
     val textSecondary: Color,
@@ -40,6 +41,7 @@ val LocalAquaColors = compositionLocalOf {
     AqualunaticColors(
         isDark = true,
         accent = Color(0xFFFA2D48),
+        onAccent = Color.White,
         background = Color(0xFF07080D),
         textPrimary = Color.White,
         textSecondary = Color.White.copy(alpha = 0.7f),
@@ -55,13 +57,25 @@ fun ProvideAqualunaticTheme(
     content: @Composable () -> Unit
 ) {
     val isDark = settings.isDarkTheme
+    val isMono = settings.accentColorHex == ACCENT_MONOCHROME
+    val accent = when {
+        isMono && isDark -> Color.White
+        isMono && !isDark -> Color(0xFF101218)
+        else -> Color(settings.accentColorHex)
+    }
+    val onAccent = when {
+        isMono && isDark -> Color(0xFF101218)
+        else -> Color.White
+    }
+
     val colors = AqualunaticColors(
         isDark = isDark,
-        accent = Color(settings.accentColorHex),
+        accent = accent,
+        onAccent = onAccent,
         background = if (isDark) Color(0xFF07080D) else Color(0xFFF2F4F8),
         textPrimary = if (isDark) Color.White else Color(0xFF101218),
         textSecondary = if (isDark) Color.White.copy(alpha = 0.68f) else Color(0xFF101218).copy(alpha = 0.62f),
-        cardFallback = if (isDark) Color(0xFF161822) else Color.White.copy(alpha = 0.75f)
+        cardFallback = if (isDark) Color(0xFF161822) else Color.White.copy(alpha = 0.78f)
     )
     CompositionLocalProvider(
         LocalAquaColors provides colors,
@@ -78,43 +92,23 @@ fun LiquidAmbientBackground(
 ) {
     val theme = LocalAquaColors.current
     val baseBg = theme.background
-    val target1 = if (dynamicEnabled) colors.primary else theme.accent
-    val target2 = if (dynamicEnabled) colors.secondary else Color(0xFF64D2FF)
-    val target3 = if (dynamicEnabled) colors.tertiary else Color(0xFF3A2D80)
+    val topTintTarget = if (dynamicEnabled) colors.primary else theme.accent
+    val topTint by animateColorAsState(topTintTarget, tween(700), label = "topTint")
+    val tintAlpha = if (theme.isDark) 0.16f else 0.10f
 
-    val c1 by animateColorAsState(target1, tween(1100), label = "c1")
-    val c2 by animateColorAsState(target2, tween(1100), label = "c2")
-    val c3 by animateColorAsState(target3, tween(1100), label = "c3")
-
-    val drift by rememberInfiniteTransition(label = "mesh").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(15000, easing = LinearEasing), RepeatMode.Reverse), label = "drift"
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        topTint.copy(alpha = tintAlpha),
+                        baseBg,
+                        baseBg
+                    )
+                )
+            )
     )
-
-    val alphaBoost = if (theme.isDark) 1f else 0.42f
-
-    Canvas(modifier = modifier.fillMaxSize().background(baseBg)) {
-        drawCircle(
-            Brush.radialGradient(
-                listOf(c1.copy(0.52f * alphaBoost), Color.Transparent),
-                Offset(size.width * (0.2f + 0.3f * drift), size.height * 0.18f),
-                size.width * 0.95f
-            )
-        )
-        drawCircle(
-            Brush.radialGradient(
-                listOf(c2.copy(0.40f * alphaBoost), Color.Transparent),
-                Offset(size.width * (0.85f - 0.3f * drift), size.height * 0.48f),
-                size.width * 0.85f
-            )
-        )
-        drawCircle(
-            Brush.radialGradient(
-                listOf(c3.copy(0.48f * alphaBoost), Color.Transparent),
-                Offset(size.width * 0.45f, size.height * (0.88f - 0.16f * drift)),
-                size.width * 0.9f
-            )
-        )
-    }
 }
 
 @Composable
