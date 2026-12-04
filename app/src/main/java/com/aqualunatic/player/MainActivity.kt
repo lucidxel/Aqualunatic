@@ -29,9 +29,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aqualunatic.player.ui.PlayerViewModel
-import com.aqualunatic.player.ui.components.AppleRed
 import com.aqualunatic.player.ui.components.LiquidAmbientBackground
 import com.aqualunatic.player.ui.components.LiquidGlassSurface
+import com.aqualunatic.player.ui.components.LocalAquaColors
+import com.aqualunatic.player.ui.components.ProvideAqualunaticTheme
 import com.aqualunatic.player.ui.screens.LibraryScreen
 import com.aqualunatic.player.ui.screens.NowPlayingScreen
 import dev.chrisbanes.haze.hazeSource
@@ -42,17 +43,28 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = AppleRed, background = Color(0xFF07080D))) {
-                AqualunaticRoot()
+            val vm: PlayerViewModel = viewModel()
+            val state by vm.uiState.collectAsStateWithLifecycle()
+            ProvideAqualunaticTheme(settings = state.settings) {
+                val theme = LocalAquaColors.current
+                val scheme = if (theme.isDark) {
+                    darkColorScheme(primary = theme.accent, background = theme.background)
+                } else {
+                    lightColorScheme(primary = theme.accent, background = theme.background)
+                }
+                MaterialTheme(colorScheme = scheme) {
+                    AqualunaticRoot(vm)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun AqualunaticRoot(vm: PlayerViewModel = viewModel()) {
+private fun AqualunaticRoot(vm: PlayerViewModel) {
     val context = LocalContext.current
     val state by vm.uiState.collectAsStateWithLifecycle()
+    val theme = LocalAquaColors.current
     val hazeState = rememberHazeState()
     var showNowPlaying by remember { mutableStateOf(false) }
 
@@ -70,16 +82,20 @@ private fun AqualunaticRoot(vm: PlayerViewModel = viewModel()) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        LiquidAmbientBackground(colors = state.ambientColors, modifier = Modifier.hazeSource(hazeState))
+        LiquidAmbientBackground(
+            colors = state.ambientColors,
+            dynamicEnabled = state.settings.dynamicBackground,
+            modifier = Modifier.hazeSource(hazeState)
+        )
 
         if (!hasPermission) {
-            LiquidGlassSurface(hazeState, Modifier.align(Alignment.Center).padding(24.dp), RoundedCornerShape(26.dp)) {
+            LiquidGlassSurface(hazeState, Modifier.align(Alignment.Center).padding(24.dp), RoundedCornerShape(28.dp)) {
                 Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Доступ к музыке", fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Доступ к музыке", fontWeight = FontWeight.Bold, color = theme.textPrimary)
                     Spacer(Modifier.height(8.dp))
-                    Text("Разрешите чтение аудиофайлов, чтобы Aqualunatic нашёл треки на устройстве.", color = Color.White.copy(0.75f))
+                    Text("Разрешите чтение аудиофайлов, чтобы Aqualunatic нашёл треки на устройстве.", color = theme.textSecondary)
                     Spacer(Modifier.height(16.dp))
-                    Button(onClick = { launcher.launch(permission) }, colors = ButtonDefaults.buttonColors(containerColor = AppleRed)) {
+                    Button(onClick = { launcher.launch(permission) }, colors = ButtonDefaults.buttonColors(containerColor = theme.accent)) {
                         Text("Разрешить", color = Color.White)
                     }
                 }
@@ -88,25 +104,40 @@ private fun AqualunaticRoot(vm: PlayerViewModel = viewModel()) {
             AnimatedContent(
                 targetState = showNowPlaying && state.currentTrack != null,
                 transitionSpec = {
-                    if (targetState) (slideInVertically { it / 3 } + fadeIn()) togetherWith fadeOut()
-                    else fadeIn() togetherWith (slideOutVertically { it / 3 } + fadeOut())
+                    if (targetState) (slideInVertically { it / 2 } + fadeIn()) togetherWith fadeOut()
+                    else fadeIn() togetherWith (slideOutVertically { it / 2 } + fadeOut())
                 },
                 label = "nav"
             ) { expanded ->
                 if (expanded) {
                     NowPlayingScreen(
-                        state = state, hazeState = hazeState,
+                        state = state,
+                        hazeState = hazeState,
                         onCollapse = { showNowPlaying = false },
-                        onPlayPause = vm::togglePlayPause, onNext = vm::next, onPrevious = vm::previous,
-                        onSeek = vm::seekTo, onToggleShuffle = vm::toggleShuffle, onCycleRepeat = vm::cycleRepeat
+                        onPlayPause = vm::togglePlayPause,
+                        onNext = vm::next,
+                        onPrevious = vm::previous,
+                        onSeek = vm::seekTo,
+                        onToggleShuffle = vm::toggleShuffle,
+                        onCycleRepeat = vm::cycleRepeat,
+                        onToggleFavorite = vm::toggleFavorite
                     )
                 } else {
                     LibraryScreen(
-                        state = state, hazeState = hazeState,
+                        state = state,
+                        hazeState = hazeState,
+                        onTabSelect = vm::selectTab,
+                        onToggleSearch = vm::toggleSearch,
                         onSearchChange = vm::updateSearch,
-                        onTrackClick = { vm.playTrack(it); showNowPlaying = true },
+                        onPlayFromList = { track, list, title -> vm.playFromList(track, list, title) },
                         onMiniPlayerClick = { showNowPlaying = true },
-                        onPlayPauseClick = vm::togglePlayPause, onNextClick = vm::next
+                        onPlayPauseClick = vm::togglePlayPause,
+                        onNextClick = vm::next,
+                        onPrevClick = vm::previous,
+                        onToggleFavorite = vm::toggleFavorite,
+                        onAddFolderToPlaylist = vm::addTracksToPlaylist,
+                        onDeletePlaylist = vm::deletePlaylist,
+                        onUpdateSettings = vm::updateSettings
                     )
                 }
             }
