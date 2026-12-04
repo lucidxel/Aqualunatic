@@ -3,6 +3,7 @@ package com.aqualunatic.player.ui
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
@@ -48,7 +49,8 @@ data class AppSettings(
 data class AmbientColors(
     val primary: Color = Color(0xFF0A4D68),
     val secondary: Color = Color(0xFF05BFDB),
-    val tertiary: Color = Color(0xFF1B1A55)
+    val tertiary: Color = Color(0xFF1B1A55),
+    val artworkBottom: Color = Color(0xFF121826)
 )
 
 data class PlayerUiState(
@@ -156,7 +158,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun selectTab(tab: AppTab) = _uiState.update { it.copy(activeTab = tab) }
+    fun selectTab(tab: AppTab) = _uiState.update {
+        it.copy(
+            activeTab = tab,
+            searchVisible = if (tab != AppTab.QUEUE) false else it.searchVisible,
+            searchQuery = if (tab != AppTab.QUEUE) "" else it.searchQuery
+        )
+    }
 
     fun toggleSearch() = _uiState.update {
         it.copy(searchVisible = !it.searchVisible, searchQuery = if (it.searchVisible) "" else it.searchQuery)
@@ -249,12 +257,19 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
                     val bmp = BitmapFactory.decodeStream(stream) ?: return@use
                     val p = Palette.from(bmp).generate()
+                    val stripY = (bmp.height * 0.82f).toInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0))
+                    val stripH = (bmp.height - stripY).coerceAtLeast(1)
+                    val bottomBmp = Bitmap.createBitmap(bmp, 0, stripY, bmp.width, stripH)
+                    val bp = Palette.from(bottomBmp).generate()
+                    val bottomColorInt = bp.getDominantColor(p.getDarkMutedColor(0xFF121826.toInt()))
+
                     _uiState.update {
                         it.copy(
                             ambientColors = AmbientColors(
                                 primary = Color(p.getDominantColor(0xFF0A4D68.toInt())),
                                 secondary = Color(p.getVibrantColor(0xFF05BFDB.toInt())),
-                                tertiary = Color(p.getDarkMutedColor(0xFF1B1A55.toInt()))
+                                tertiary = Color(p.getDarkMutedColor(0xFF1B1A55.toInt())),
+                                artworkBottom = Color(bottomColorInt)
                             )
                         )
                     }
