@@ -54,6 +54,11 @@ data class AmbientColors(
     val artworkBottom: Color = Color(0xFF121826)
 )
 
+data class PlaybackProgress(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L
+)
+
 data class PlayerUiState(
     val allTracks: List<Track> = emptyList(),
     val queueTracks: List<Track> = emptyList(),
@@ -65,8 +70,6 @@ data class PlayerUiState(
     val searchQuery: String = "",
     val currentTrack: Track? = null,
     val isPlaying: Boolean = false,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val ambientColors: AmbientColors = AmbientColors(),
@@ -97,6 +100,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = MusicRepository(app)
     private val _uiState = MutableStateFlow(PlayerUiState(settings = loadSettings(), favoriteIds = loadFavorites(), playlists = loadPlaylists()))
     val uiState = _uiState.asStateFlow()
+
+    private val _progress = MutableStateFlow(PlaybackProgress())
+    val progress = _progress.asStateFlow()
+
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
 
@@ -112,9 +119,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                         val id = item?.mediaId?.toLongOrNull()
                         val track = _uiState.value.allTracks.find { it.id == id }
-                        _uiState.update {
-                            it.copy(currentTrack = track, durationMs = ctrl.duration.coerceAtLeast(track?.durationMs ?: 0L))
-                        }
+                        _uiState.update { it.copy(currentTrack = track) }
+                        _progress.value = PlaybackProgress(
+                            positionMs = ctrl.currentPosition.coerceAtLeast(0L),
+                            durationMs = ctrl.duration.coerceAtLeast(track?.durationMs ?: 0L)
+                        )
                         track?.let(::extractPalette)
                     }
                     override fun onShuffleModeEnabledChanged(enabled: Boolean) {
@@ -131,15 +140,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 controller?.let { ctrl ->
                     if (ctrl.isPlaying) {
-                        _uiState.update {
-                            it.copy(
-                                positionMs = ctrl.currentPosition.coerceAtLeast(0L),
-                                durationMs = ctrl.duration.coerceAtLeast(it.currentTrack?.durationMs ?: 0L)
-                            )
-                        }
+                        _progress.value = PlaybackProgress(
+                            positionMs = ctrl.currentPosition.coerceAtLeast(0L),
+                            durationMs = ctrl.duration.coerceAtLeast(_uiState.value.currentTrack?.durationMs ?: 0L)
+                        )
                     }
                 }
-                delay(350)
+                delay(250)
             }
         }
     }
@@ -185,7 +192,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         ctrl.setMediaItems(items, idx, 0L)
         ctrl.prepare()
         ctrl.play()
-        _uiState.update { it.copy(queueTracks = list, queueTitle = title, currentTrack = track, durationMs = track.durationMs) }
+        _uiState.update { it.copy(queueTracks = list, queueTitle = title, currentTrack = track) }
+        _progress.value = PlaybackProgress(0L, track.durationMs)
         extractPalette(track)
     }
 
@@ -239,7 +247,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun togglePlayPause() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun next() { controller?.seekToNextMediaItem() }
     fun previous() { controller?.let { if (it.currentPosition > 3000) it.seekTo(0L) else it.seekToPreviousMediaItem() } }
-    fun seekTo(ms: Long) { controller?.seekTo(ms); _uiState.update { it.copy(positionMs = ms) } }
+    fun seekTo(ms: Long) {
+        controller?.seekTo(ms)
+        _progress.update { it.copy(positionMs = ms) }
+    }
     fun toggleShuffle() { controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
     fun cycleRepeat() {
         controller?.let {
@@ -326,7 +337,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun savePlaylists(list: List<Playlist>) {
         val serialized = list.joinToString(System.lineSeparator()) { p ->
-            "${p.id}|${p.name.replace("|", " ")}|${p.trackIds.joinToString(",")}"
+            "${p.id}|${p.name.replace("\vert{}", " ")}\vert{}${p.trackIds.joinToString(",")}"
         }
         prefs.edit().putString("playlists_v1", serialized).apply()
     }
