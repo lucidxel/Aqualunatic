@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.aqualunatic.player.ui.AmbientColors
 import com.aqualunatic.player.ui.AppSettings
@@ -81,10 +82,10 @@ fun ProvideAqualunaticTheme(
         isDark = isDark,
         accent = accent,
         onAccent = onAccent,
-        background = if (isDark) Color(0xFF07080D) else Color(0xFFF2F4F8),
+        background = if (isDark) Color(0xFF07080D) else Color(0xFFF7F8FC),
         textPrimary = if (isDark) Color.White else Color(0xFF101218),
         textSecondary = if (isDark) Color.White.copy(alpha = 0.68f) else Color(0xFF101218).copy(alpha = 0.62f),
-        cardFallback = if (isDark) Color(0xFF161822) else Color.White.copy(alpha = 0.78f)
+        cardFallback = if (isDark) Color(0xFF161822) else Color.White.copy(alpha = 0.85f)
     )
     CompositionLocalProvider(
         LocalAquaColors provides colors,
@@ -114,9 +115,10 @@ fun LiquidAmbientBackground(
 ) {
     val theme = LocalAquaColors.current
     val baseBg = theme.background
-    val topTintTarget = if (dynamicEnabled) colors.primary else theme.accent
+    val rawTop = if (dynamicEnabled) colors.secondary else theme.accent
+    val topTintTarget = if (theme.isDark) rawTop else lerp(rawTop, Color.White, 0.45f)
     val topTint by animateColorAsState(topTintTarget, tween(700), label = "topTint")
-    val tintAlpha = if (theme.isDark) 0.16f else 0.10f
+    val tintAlpha = if (theme.isDark) 0.16f else 0.14f
 
     Box(
         modifier = modifier
@@ -129,7 +131,6 @@ fun LiquidAmbientBackground(
     )
 }
 
-// Быстрый Liquid Glass: аппаратный blur + глянцевый блик iOS 26
 @Composable
 fun LiquidGlassSurface(
     hazeState: HazeState,
@@ -149,28 +150,19 @@ fun LiquidGlassSurface(
         GlassLevel.FROSTED -> 34.dp
     }
 
-    val topGlowAlpha = when {
-        theme.isDark && level == GlassLevel.TRANSPARENT -> 0.14f
-        theme.isDark && level == GlassLevel.STANDARD -> 0.20f
-        theme.isDark && level == GlassLevel.FROSTED -> 0.24f
-        !theme.isDark && level == GlassLevel.TRANSPARENT -> 0.55f
-        !theme.isDark && level == GlassLevel.STANDARD -> 0.72f
-        else -> 0.88f
-    }
-
     val baseAlpha = when {
-        theme.isDark && level == GlassLevel.TRANSPARENT -> 0.24f
-        theme.isDark && level == GlassLevel.STANDARD -> 0.46f
-        theme.isDark && level == GlassLevel.FROSTED -> 0.72f
-        !theme.isDark && level == GlassLevel.TRANSPARENT -> 0.34f
-        !theme.isDark && level == GlassLevel.STANDARD -> 0.58f
-        else -> 0.82f
+        theme.isDark && level == GlassLevel.TRANSPARENT -> 0.14f
+        theme.isDark && level == GlassLevel.STANDARD -> 0.30f
+        theme.isDark && level == GlassLevel.FROSTED -> 0.54f
+        !theme.isDark && level == GlassLevel.TRANSPARENT -> 0.24f
+        !theme.isDark && level == GlassLevel.STANDARD -> 0.46f
+        else -> 0.72f
     }
 
     val glassFill = if (theme.isDark) {
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = topGlowAlpha * 0.45f),
+                Color.White.copy(alpha = 0.12f),
                 Color(0xFF141824).copy(alpha = baseAlpha),
                 Color(0xFF0E111A).copy(alpha = baseAlpha)
             )
@@ -178,7 +170,7 @@ fun LiquidGlassSurface(
     } else {
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = topGlowAlpha),
+                Color.White.copy(alpha = (baseAlpha + 0.20f).coerceAtMost(0.92f)),
                 Color(0xFFF6F8FC).copy(alpha = baseAlpha)
             )
         )
