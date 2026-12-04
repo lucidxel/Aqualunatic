@@ -69,6 +69,7 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
     val scope = rememberCoroutineScope()
     val screenHeightPx = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
     val expandProgress = remember { Animatable(0f) }
+    val isNowPlayingVisible by remember { derivedStateOf { expandProgress.value > 0.005f } }
 
     val openNowPlaying: () -> Unit = {
         scope.launch {
@@ -81,7 +82,7 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
         }
     }
 
-    BackHandler(enabled = expandProgress.value > 0.1f) {
+    BackHandler(enabled = isNowPlayingVisible) {
         closeNowPlaying()
     }
 
@@ -143,7 +144,7 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                 onUpdateSettings = vm::updateSettings
             )
 
-            if (state.currentTrack != null && expandProgress.value > 0.005f) {
+            if (state.currentTrack != null && isNowPlayingVisible) {
                 NowPlayingScreen(
                     state = state,
                     expandProgress = expandProgress,
