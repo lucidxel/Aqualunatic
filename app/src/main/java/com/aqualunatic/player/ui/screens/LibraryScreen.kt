@@ -3,6 +3,7 @@ package com.aqualunatic.player.ui.screens
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -55,6 +56,7 @@ import com.aqualunatic.player.ui.components.LocalAquaColors
 import com.aqualunatic.player.ui.components.bounceClick
 import com.aqualunatic.player.ui.components.formatDuration
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -100,7 +102,7 @@ fun LibraryScreen(
                 (fadeIn() + scaleIn(initialScale = 0.97f)) togetherWith (fadeOut() + scaleOut(targetScale = 0.97f))
             },
             label = "tabs",
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().hazeSource(hazeState)
         ) { tab ->
             if (selectedGroupTitle != null) {
                 TrackListPage(
@@ -177,74 +179,74 @@ fun LibraryScreen(
                 var dragX by remember { mutableFloatStateOf(0f) }
                 var verticalActive by remember { mutableStateOf(false) }
 
-                val miniScale by animateFloatAsState(
-                    targetValue = if (menuExpanded) 0.52f else 1f,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-                    label = "miniScale"
-                )
-                val miniAlpha by animateFloatAsState(
-                    targetValue = if (menuExpanded) 0.65f else 1f,
-                    label = "miniAlpha"
-                )
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val targetW = if (menuExpanded) 114.dp else maxWidth
+                    val targetH = if (menuExpanded) 56.dp else 68.dp
+                    val miniW by animateDpAsState(targetW, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow), label = "miniW")
+                    val miniH by animateDpAsState(targetH, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow), label = "miniH")
 
-                LiquidGlassSurface(
-                    hazeState = hazeState,
-                    shape = RoundedCornerShape(34.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(68.dp)
-                        .graphicsLayer {
-                            transformOrigin = TransformOrigin(0f, 1f)
-                            scaleX = miniScale
-                            scaleY = miniScale
-                            alpha = miniAlpha
-                        }
-                        .pointerInput(current.id, state.settings.swipeGestures, menuExpanded) {
-                            if (menuExpanded) return@pointerInput
-                            val velocityTracker = VelocityTracker()
-                            detectDragGestures(
-                                onDragStart = { velocityTracker.resetTracking() },
-                                onDragEnd = {
-                                    val velY = velocityTracker.calculateVelocity().y
-                                    if (verticalActive) onMiniPlayerDragEnd(velY)
-                                    else if (state.settings.swipeGestures && abs(dragX) > 75f) {
-                                        if (dragX < 0f) onNextClick() else onPrevClick()
+                    LiquidGlassSurface(
+                        hazeState = hazeState,
+                        shape = RoundedCornerShape(34.dp),
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(miniW)
+                            .height(miniH)
+                            .pointerInput(current.id, state.settings.swipeGestures, menuExpanded) {
+                                if (menuExpanded) return@pointerInput
+                                val velocityTracker = VelocityTracker()
+                                detectDragGestures(
+                                    onDragStart = { velocityTracker.resetTracking() },
+                                    onDragEnd = {
+                                        val velY = velocityTracker.calculateVelocity().y
+                                        if (verticalActive) onMiniPlayerDragEnd(velY)
+                                        else if (state.settings.swipeGestures && abs(dragX) > 75f) {
+                                            if (dragX < 0f) onNextClick() else onPrevClick()
+                                        }
+                                        dragX = 0f; verticalActive = false
+                                    },
+                                    onDragCancel = {
+                                        if (verticalActive) onMiniPlayerDragEnd(0f)
+                                        dragX = 0f; verticalActive = false
+                                    },
+                                    onDrag = { change, amount ->
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        if (!verticalActive && abs(amount.y) > abs(amount.x) && amount.y < 0f) verticalActive = true
+                                        if (verticalActive) onMiniPlayerDragDelta(amount.y) else dragX += amount.x
                                     }
-                                    dragX = 0f; verticalActive = false
-                                },
-                                onDragCancel = {
-                                    if (verticalActive) onMiniPlayerDragEnd(0f)
-                                    dragX = 0f; verticalActive = false
-                                },
-                                onDrag = { change, amount ->
-                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                    if (!verticalActive && abs(amount.y) > abs(amount.x) && amount.y < 0f) verticalActive = true
-                                    if (verticalActive) onMiniPlayerDragDelta(amount.y) else dragX += amount.x
+                                )
+                            }
+                            .bounceClick(0.97f) {
+                                if (menuExpanded) menuExpanded = false else onMiniPlayerClick()
+                            }
+                    ) {
+                        Row(
+                            Modifier.fillMaxSize().padding(horizontal = if (menuExpanded) 8.dp else 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = if (menuExpanded) Modifier else Modifier.weight(1f)) {
+                                Box(Modifier.size(if (menuExpanded) 40.dp else 46.dp).clip(CircleShape).background(theme.cardFallback), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
+                                    AsyncImage(model = current.albumArtUri, contentDescription = current.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 }
-                            )
-                        }
-                        .bounceClick(0.97f) {
-                            if (menuExpanded) menuExpanded = false else onMiniPlayerClick()
-                        }
-                ) {
-                    Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Box(Modifier.size(46.dp).clip(CircleShape).background(theme.cardFallback), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
-                                AsyncImage(model = current.albumArtUri, contentDescription = current.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                if (!menuExpanded) {
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text(current.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(current.artist, fontSize = 13.sp, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(current.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(current.artist, fontSize = 13.sp, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onPlayPauseClick) {
-                                Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = theme.textPrimary, modifier = Modifier.size(28.dp))
-                            }
-                            IconButton(onClick = onNextClick) {
-                                Icon(Icons.Rounded.SkipNext, null, tint = theme.textPrimary, modifier = Modifier.size(28.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = onPlayPauseClick) {
+                                    Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = theme.textPrimary, modifier = Modifier.size(if (menuExpanded) 24.dp else 28.dp))
+                                }
+                                if (!menuExpanded) {
+                                    IconButton(onClick = onNextClick) {
+                                        Icon(Icons.Rounded.SkipNext, null, tint = theme.textPrimary, modifier = Modifier.size(28.dp))
+                                    }
+                                }
                             }
                         }
                     }
@@ -252,7 +254,7 @@ fun LibraryScreen(
             }
 
             AnimatedVisibility(
-                visible = state.searchVisible,
+                visible = state.searchVisible && !menuExpanded,
                 enter = expandVertically(spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow), expandFrom = Alignment.Bottom) +
                     scaleIn(initialScale = 0.94f, transformOrigin = TransformOrigin(0.5f, 1f)) + fadeIn(),
                 exit = shrinkVertically(shrinkTowards = Alignment.Bottom) +
@@ -403,7 +405,15 @@ fun LibraryScreen(
                     }
                 }
 
-                LiquidGlassSurface(hazeState, Modifier.size(58.dp).bounceClick(0.9f) { menuExpanded = !menuExpanded }, CircleShape) {
+                LiquidGlassSurface(
+                    hazeState,
+                    Modifier.size(58.dp).bounceClick(0.9f) {
+                        val next = !menuExpanded
+                        if (next && state.searchVisible) onToggleSearch()
+                        menuExpanded = next
+                    },
+                    CircleShape
+                ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(if (menuExpanded) Icons.Rounded.Close else Icons.Rounded.Menu, null, tint = if (menuExpanded) theme.accent else theme.textPrimary, modifier = Modifier.size(24.dp))
                     }
