@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -56,7 +55,6 @@ import com.aqualunatic.player.ui.components.LocalAquaColors
 import com.aqualunatic.player.ui.components.bounceClick
 import com.aqualunatic.player.ui.components.formatDuration
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -102,7 +100,7 @@ fun LibraryScreen(
                 (fadeIn() + scaleIn(initialScale = 0.97f)) togetherWith (fadeOut() + scaleOut(targetScale = 0.97f))
             },
             label = "tabs",
-            modifier = Modifier.fillMaxSize().hazeSource(hazeState)
+            modifier = Modifier.fillMaxSize()
         ) { tab ->
             if (selectedGroupTitle != null) {
                 TrackListPage(
@@ -179,7 +177,6 @@ fun LibraryScreen(
                 var dragX by remember { mutableFloatStateOf(0f) }
                 var verticalActive by remember { mutableStateOf(false) }
 
-                // Плавное уменьшение мини-плеера на GPU без перерисовки разметки
                 val miniScale by animateFloatAsState(
                     targetValue = if (menuExpanded) 0.52f else 1f,
                     animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
