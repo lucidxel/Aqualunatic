@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
@@ -50,6 +51,7 @@ import com.aqualunatic.player.ui.AppTab
 import com.aqualunatic.player.ui.GlassLevel
 import com.aqualunatic.player.ui.PlayerUiState
 import com.aqualunatic.player.ui.components.ACCENT_MONOCHROME
+import com.aqualunatic.player.ui.components.GlassCard
 import com.aqualunatic.player.ui.components.LiquidGlassSurface
 import com.aqualunatic.player.ui.components.LocalAquaColors
 import com.aqualunatic.player.ui.components.bounceClick
@@ -70,7 +72,7 @@ fun LibraryScreen(
     onPlayFromList: (Track, List<Track>, String) -> Unit,
     onMiniPlayerClick: () -> Unit,
     onMiniPlayerDragDelta: (Float) -> Unit,
-    onMiniPlayerDragEnd: () -> Unit,
+    onMiniPlayerDragEnd: (Float) -> Unit,
     onPlayPauseClick: () -> Unit,
     onNextClick: () -> Unit,
     onPrevClick: () -> Unit,
@@ -125,16 +127,15 @@ fun LibraryScreen(
                         onTrackClick = { onPlayFromList(it, state.queueTracks, state.queueTitle) },
                         onToggleFavorite = onToggleFavorite
                     )
-                    AppTab.PLAYLISTS -> PlaylistsPage(state, hazeState, bottomPadding, { t, l -> selectedGroupTitle = t; selectedGroupTracks = l }, onDeletePlaylist)
+                    AppTab.PLAYLISTS -> PlaylistsPage(state, bottomPadding, { t, l -> selectedGroupTitle = t; selectedGroupTracks = l }, onDeletePlaylist)
                     AppTab.ARTISTS -> GroupListPage("Артисты", state.artists, bottomPadding) { t, l -> selectedGroupTitle = t; selectedGroupTracks = l }
                     AppTab.ALBUMS -> AlbumsGridPage(state.albums, bottomPadding) { t, l -> selectedGroupTitle = t; selectedGroupTracks = l }
-                    AppTab.EXPLORER -> ExplorerPage(state.folders, hazeState, bottomPadding, { f -> selectedGroupTitle = f.name; selectedGroupTracks = f.tracks }) { folderDialogTarget = it }
-                    AppTab.SETTINGS -> SettingsPage(state.settings, hazeState, bottomPadding, onUpdateSettings)
+                    AppTab.EXPLORER -> ExplorerPage(state.folders, bottomPadding, { f -> selectedGroupTitle = f.name; selectedGroupTracks = f.tracks }) { folderDialogTarget = it }
+                    AppTab.SETTINGS -> SettingsPage(state.settings, bottomPadding, onUpdateSettings)
                 }
             }
         }
 
-        // Выезжающее меню с пружинной анимацией из правой круглой кнопки
         AnimatedVisibility(
             visible = menuExpanded,
             enter = fadeIn() + scaleIn(
@@ -175,7 +176,6 @@ fun LibraryScreen(
                 var dragX by remember { mutableFloatStateOf(0f) }
                 var verticalActive by remember { mutableStateOf(false) }
 
-                // При открытом меню мини-плеер уменьшается в компактную капсулу слева, чтобы не мешать меню
                 val miniFraction by animateFloatAsState(
                     targetValue = if (menuExpanded) 0.36f else 1f,
                     animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
@@ -197,19 +197,23 @@ fun LibraryScreen(
                             .height(miniHeight)
                             .pointerInput(current.id, state.settings.swipeGestures, menuExpanded) {
                                 if (menuExpanded) return@pointerInput
+                                val velocityTracker = VelocityTracker()
                                 detectDragGestures(
+                                    onDragStart = { velocityTracker.resetTracking() },
                                     onDragEnd = {
-                                        if (verticalActive) onMiniPlayerDragEnd()
-                                        else if (state.settings.swipeGestures && abs(dragX) > 85f) {
+                                        val velY = velocityTracker.calculateVelocity().y
+                                        if (verticalActive) onMiniPlayerDragEnd(velY)
+                                        else if (state.settings.swipeGestures && abs(dragX) > 75f) {
                                             if (dragX < 0f) onNextClick() else onPrevClick()
                                         }
                                         dragX = 0f; verticalActive = false
                                     },
                                     onDragCancel = {
-                                        if (verticalActive) onMiniPlayerDragEnd()
+                                        if (verticalActive) onMiniPlayerDragEnd(0f)
                                         dragX = 0f; verticalActive = false
                                     },
-                                    onDrag = { _, amount ->
+                                    onDrag = { change, amount ->
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
                                         if (!verticalActive && abs(amount.y) > abs(amount.x) && amount.y < 0f) verticalActive = true
                                         if (verticalActive) onMiniPlayerDragDelta(amount.y) else dragX += amount.x
                                     }
@@ -295,11 +299,18 @@ fun LibraryScreen(
                         .height(58.dp)
                         .onSizeChanged { pillWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                         .pointerInput(Unit) {
+                            val vt = VelocityTracker()
                             detectHorizontalDragGestures(
-                                onDragStart = { isDraggingPill = true },
+                                onDragStart = { isDraggingPill = true; vt.resetTracking() },
                                 onDragEnd = {
                                     isDraggingPill = false
-                                    val snapTo = if (dropletPos.value >= 0.5f) 1f else 0f
+                                    val vx = vt.calculateVelocity().x
+                                    val snapTo = when {
+                                        vx > 450f -> 1f
+                                        vx < -450f -> 0f
+                                        dropletPos.value >= 0.5f -> 1f
+                                        else -> 0f
+                                    }
                                     scope.launch {
                                         dropletPos.animateTo(snapTo, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
                                     }
@@ -307,7 +318,8 @@ fun LibraryScreen(
                                     onTabSelect(if (snapTo == 1f) AppTab.PLAYLISTS else AppTab.QUEUE)
                                 },
                                 onDragCancel = { isDraggingPill = false },
-                                onHorizontalDrag = { _, delta ->
+                                onHorizontalDrag = { change, delta ->
+                                    vt.addPosition(change.uptimeMillis, change.position)
                                     scope.launch {
                                         val half = (pillWidthPx / 2f).coerceAtLeast(1f)
                                         dropletPos.snapTo((dropletPos.value + delta / half).coerceIn(0f, 1f))
@@ -480,26 +492,26 @@ private fun TrackListPage(title: String, subtitle: String, tracks: List<Track>, 
 }
 
 @Composable
-private fun PlaylistsPage(state: PlayerUiState, hazeState: HazeState, bottomPadding: androidx.compose.ui.unit.Dp, onOpenGroup: (String, List<Track>) -> Unit, onDeletePlaylist: (String) -> Unit) {
+private fun PlaylistsPage(state: PlayerUiState, bottomPadding: androidx.compose.ui.unit.Dp, onOpenGroup: (String, List<Track>) -> Unit, onDeletePlaylist: (String) -> Unit) {
     val theme = LocalAquaColors.current
     val favTracks = state.allTracks.filter { it.id in state.favoriteIds }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
         item { Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) { Text("Плейлисты", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary) } }
         item {
-            PlaylistCard(hazeState, "Все треки", "${state.allTracks.size} треков", Icons.Rounded.LibraryMusic) { onOpenGroup("Все треки", state.allTracks) }
-            PlaylistCard(hazeState, "Избранное", "${favTracks.size} треков", Icons.Rounded.Favorite) { onOpenGroup("Избранное", favTracks) }
+            PlaylistCard("Все треки", "${state.allTracks.size} треков", Icons.Rounded.LibraryMusic) { onOpenGroup("Все треки", state.allTracks) }
+            PlaylistCard("Избранное", "${favTracks.size} треков", Icons.Rounded.Favorite) { onOpenGroup("Избранное", favTracks) }
         }
         items(state.playlists, key = { it.id }) { pl ->
             val tracks = state.allTracks.filter { it.id in pl.trackIds }
-            PlaylistCard(hazeState, pl.name, "${tracks.size} треков", Icons.Rounded.QueueMusic, onDelete = { onDeletePlaylist(pl.id) }) { onOpenGroup(pl.name, tracks) }
+            PlaylistCard(pl.name, "${tracks.size} треков", Icons.Rounded.QueueMusic, onDelete = { onDeletePlaylist(pl.id) }) { onOpenGroup(pl.name, tracks) }
         }
     }
 }
 
 @Composable
-private fun PlaylistCard(hazeState: HazeState, title: String, subtitle: String, icon: ImageVector, onDelete: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun PlaylistCard(title: String, subtitle: String, icon: ImageVector, onDelete: (() -> Unit)? = null, onClick: () -> Unit) {
     val theme = LocalAquaColors.current
-    LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).bounceClick(0.97f, onClick), RoundedCornerShape(22.dp)) {
+    GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).bounceClick(0.97f, onClick)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = theme.accent, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(14.dp))
@@ -555,7 +567,7 @@ private fun AlbumsGridPage(albums: Map<String, List<Track>>, bottomPadding: andr
 }
 
 @Composable
-private fun ExplorerPage(folders: List<FolderInfo>, hazeState: HazeState, bottomPadding: androidx.compose.ui.unit.Dp, onOpenFolder: (FolderInfo) -> Unit, onAddToPlaylist: (FolderInfo) -> Unit) {
+private fun ExplorerPage(folders: List<FolderInfo>, bottomPadding: androidx.compose.ui.unit.Dp, onOpenFolder: (FolderInfo) -> Unit, onAddToPlaylist: (FolderInfo) -> Unit) {
     val theme = LocalAquaColors.current
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
         item {
@@ -565,7 +577,7 @@ private fun ExplorerPage(folders: List<FolderInfo>, hazeState: HazeState, bottom
             }
         }
         items(folders, key = { it.path }) { folder ->
-            LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).bounceClick(0.97f) { onOpenFolder(folder) }, RoundedCornerShape(22.dp)) {
+            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).bounceClick(0.97f) { onOpenFolder(folder) }) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Folder, null, tint = theme.accent, modifier = Modifier.size(30.dp))
                     Spacer(Modifier.width(12.dp))
@@ -581,14 +593,14 @@ private fun ExplorerPage(folders: List<FolderInfo>, hazeState: HazeState, bottom
 }
 
 @Composable
-private fun SettingsPage(settings: AppSettings, hazeState: HazeState, bottomPadding: androidx.compose.ui.unit.Dp, onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit) {
+private fun SettingsPage(settings: AppSettings, bottomPadding: androidx.compose.ui.unit.Dp, onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit) {
     val theme = LocalAquaColors.current
     val accents = listOf(ACCENT_MONOCHROME, 0xFFFA2D48L, 0xFF64D2FFL, 0xFF30D158L, 0xFFBF5AF2L, 0xFFFF9F0AL)
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
         item { Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) { Text("Настройки", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary) } }
         item {
-            LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
+            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
                 Column(Modifier.padding(18.dp)) {
                     Text("Тема оформления", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
                     Spacer(Modifier.height(10.dp))
@@ -607,7 +619,7 @@ private fun SettingsPage(settings: AppSettings, hazeState: HazeState, bottomPadd
                 }
             }
 
-            LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
+            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
                 Column(Modifier.padding(18.dp)) {
                     Text("Liquid Glass (прозрачность и блюр)", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
                     Spacer(Modifier.height(10.dp))
@@ -626,7 +638,7 @@ private fun SettingsPage(settings: AppSettings, hazeState: HazeState, bottomPadd
                 }
             }
 
-            LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
+            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
                 Column(Modifier.padding(18.dp)) {
                     Text("Цвет акцента", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
                     Spacer(Modifier.height(12.dp))
@@ -650,7 +662,7 @@ private fun SettingsPage(settings: AppSettings, hazeState: HazeState, bottomPadd
                 }
             }
 
-            LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
+            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f)) {
