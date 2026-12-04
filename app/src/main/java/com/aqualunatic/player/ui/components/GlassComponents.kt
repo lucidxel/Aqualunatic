@@ -115,12 +115,11 @@ fun LiquidAmbientBackground(
 ) {
     val theme = LocalAquaColors.current
     val baseBg = theme.background
-    val lightFallbackTop = Color(0xFFE4EDFF)
     val topTarget = when {
         theme.isDark && dynamicEnabled -> colors.primary.copy(alpha = 0.18f)
         theme.isDark && !dynamicEnabled -> theme.accent.copy(alpha = 0.10f)
         !theme.isDark && dynamicEnabled -> lerp(colors.secondary, Color.White, 0.72f)
-        else -> lightFallbackTop
+        else -> Color(0xFFE4EDFF)
     }
     val topColor by animateColorAsState(topTarget, tween(650), label = "topTint")
 
@@ -131,7 +130,6 @@ fun LiquidAmbientBackground(
     )
 }
 
-// Настоящий рефракционный Liquid Glass (hazeGlass)
 @Composable
 fun LiquidGlassSurface(
     hazeState: HazeState,
@@ -146,28 +144,29 @@ fun LiquidGlassSurface(
     val level = if (forceClear) GlassLevel.TRANSPARENT else settings.glassLevel
 
     val tintColor = when {
-        theme.isDark && level == GlassLevel.TRANSPARENT -> Color(0xFF10131C).copy(alpha = 0.16f)
-        theme.isDark && level == GlassLevel.STANDARD -> Color(0xFF141824).copy(alpha = 0.36f)
-        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF121520).copy(alpha = 0.62f)
-        !theme.isDark && level == GlassLevel.TRANSPARENT -> Color.White.copy(alpha = 0.25f)
-        !theme.isDark && level == GlassLevel.STANDARD -> Color.White.copy(alpha = 0.48f)
-        else -> Color.White.copy(alpha = 0.74f)
+        theme.isDark && level == GlassLevel.TRANSPARENT -> Color(0xFF0A0C12).copy(alpha = 0.12f)
+        theme.isDark && level == GlassLevel.STANDARD -> Color(0xFF0A0C12).copy(alpha = 0.28f)
+        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF0A0C12).copy(alpha = 0.56f)
+        !theme.isDark && level == GlassLevel.TRANSPARENT -> Color.White.copy(alpha = 0.24f)
+        !theme.isDark && level == GlassLevel.STANDARD -> Color.White.copy(alpha = 0.46f)
+        else -> Color.White.copy(alpha = 0.72f)
     }
 
     val bgColor = when {
-        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF0E1018).copy(alpha = 0.35f)
-        !theme.isDark && level == GlassLevel.FROSTED -> Color.White.copy(alpha = 0.40f)
+        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF090B10).copy(alpha = 0.28f)
+        !theme.isDark && level == GlassLevel.FROSTED -> Color.White.copy(alpha = 0.35f)
         else -> Color.Transparent
     }
 
-    val baseStyle = if (level == GlassLevel.TRANSPARENT) GlassStyle.clear else GlassStyle.regular
+    // Используем GlassStyle.clear как базу для Прозрачного и Стандартного, чтобы не было серой мути
+    val baseStyle = if (level == GlassLevel.FROSTED) GlassStyle.regular else GlassStyle.clear
     val glassStyle = remember(shape, tintColor, bgColor, theme.isDark, level) {
         baseStyle.then {
             shape(shape)
             tint(tintColor)
             backgroundColor(bgColor)
             edgeShadow(Color.Transparent)
-            specularIntensity(if (theme.isDark) 0.55f else 0.80f)
+            specularIntensity(if (theme.isDark) 0.58f else 0.80f)
         }
     }
 
