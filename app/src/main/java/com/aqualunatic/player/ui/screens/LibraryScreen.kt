@@ -229,7 +229,7 @@ fun LibraryScreen(
                                     }
                                 )
                             }
-                            .bounceClick(0.97f) {
+                            .bounceClick(1.03f) {
                                 if (menuExpanded) menuExpanded = false else onMiniPlayerClick()
                             }
                     ) {
@@ -345,8 +345,8 @@ fun LibraryScreen(
                 ) {
                     Box(Modifier.fillMaxSize().padding(5.dp)) {
                         val halfWidthPx = (pillWidthPx - 10f) / 2f
-                        val dropletFill = if (theme.isDark) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.80f)
-                        val dropletBorder = Brush.linearGradient(listOf(Color.White.copy(0.65f), Color.White.copy(0.12f)))
+                        val dropletFill = if (theme.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.78f)
+                        val dropletBorderColor = if (theme.isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.10f)
                         val stretch by animateFloatAsState(if (isDraggingPill) 1.07f else 1f, spring(), label = "stretch")
 
                         Box(
@@ -354,10 +354,10 @@ fun LibraryScreen(
                                 .fillMaxHeight()
                                 .fillMaxWidth(0.5f)
                                 .offset { IntOffset((dropletPos.value * halfWidthPx).roundToInt(), 0) }
-                                .graphicsLayer { scaleX = stretch; scaleY = if (isDraggingPill) 0.95f else 1f }
+                                .graphicsLayer { scaleX = stretch; scaleY = if (isDraggingPill) 1.03f else 1f }
                                 .clip(RoundedCornerShape(26.dp))
                                 .background(dropletFill)
-                                .border(0.8.dp, dropletBorder, RoundedCornerShape(26.dp))
+                                .border(1.dp, dropletBorderColor, RoundedCornerShape(26.dp))
                         )
 
                         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
@@ -366,7 +366,7 @@ fun LibraryScreen(
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .clip(RoundedCornerShape(26.dp))
-                                    .bounceClick(0.95f) {
+                                    .bounceClick(1.05f) {
                                         if (isOnQueue) onToggleSearch()
                                         else {
                                             selectedGroupTitle = null
@@ -403,7 +403,7 @@ fun LibraryScreen(
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .clip(RoundedCornerShape(26.dp))
-                                    .bounceClick(0.95f) {
+                                    .bounceClick(1.05f) {
                                         selectedGroupTitle = null
                                         onTabSelect(if (state.activeTab == AppTab.PLAYLISTS) AppTab.QUEUE else AppTab.PLAYLISTS)
                                     },
@@ -420,7 +420,7 @@ fun LibraryScreen(
 
                 LiquidGlassSurface(
                     hazeState,
-                    Modifier.size(58.dp).bounceClick(0.9f) {
+                    Modifier.size(58.dp).bounceClick(1.08f) {
                         val next = !menuExpanded
                         if (next && state.searchVisible) onToggleSearch()
                         menuExpanded = next
@@ -462,7 +462,7 @@ private fun BackHeader(title: String, subtitle: String? = null, onBack: (() -> U
     val theme = LocalAquaColors.current
     Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
         if (onBack != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(12.dp)).bounceClick(0.94f, onBack).padding(vertical = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(12.dp)).bounceClick(1.06f, onBack).padding(vertical = 4.dp)) {
                 Icon(Icons.Rounded.ArrowBackIosNew, null, tint = theme.accent, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Назад", color = theme.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -480,7 +480,7 @@ private fun BackHeader(title: String, subtitle: String? = null, onBack: (() -> U
 @Composable
 private fun MenuRow(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
     val theme = LocalAquaColors.current
-    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).bounceClick(0.96f, onClick).padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).bounceClick(1.04f, onClick).padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = if (selected) theme.accent else theme.textPrimary, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(12.dp))
         Text(label, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = if (selected) theme.accent else theme.textPrimary)
@@ -498,7 +498,7 @@ private fun TrackListPage(title: String, subtitle: String, tracks: List<Track>, 
             items(tracks, key = { it.id }) { track ->
                 val active = currentId == track.id
                 val fav = track.id in favoriteIds
-                Row(modifier = Modifier.fillMaxWidth().bounceClick(0.97f) { onTrackClick(track) }.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.fillMaxWidth().bounceClick(1.02f) { onTrackClick(track) }.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(theme.cardFallback), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
                         AsyncImage(model = track.albumArtUri, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -538,7 +538,7 @@ private fun PlaylistsPage(state: PlayerUiState, bottomPadding: androidx.compose.
 @Composable
 private fun PlaylistCard(title: String, subtitle: String, icon: ImageVector, onDelete: (() -> Unit)? = null, onClick: () -> Unit) {
     val theme = LocalAquaColors.current
-    GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).bounceClick(0.97f, onClick)) {
+    GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).bounceClick(1.03f, onClick)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = theme.accent, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(14.dp))
@@ -559,7 +559,7 @@ private fun GroupListPage(title: String, groups: Map<String, List<Track>>, botto
         item { BackHeader(title, onBack = onBack) }
         items(keys) { key ->
             val list = groups[key].orEmpty()
-            Row(modifier = Modifier.fillMaxWidth().bounceClick(0.97f) { onOpenGroup(key, list) }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.fillMaxWidth().bounceClick(1.02f) { onOpenGroup(key, list) }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(46.dp).clip(CircleShape).background(theme.cardFallback), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Person, null, tint = theme.accent) }
                 Spacer(Modifier.width(14.dp))
                 Column {
@@ -579,7 +579,7 @@ private fun AlbumsGridPage(albums: Map<String, List<Track>>, bottomPadding: andr
         BackHeader("Альбомы", onBack = onBack)
         LazyVerticalGrid(columns = GridCells.Fixed(2), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomPadding), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(entries) { (albumName, tracks) ->
-                Column(Modifier.bounceClick(0.95f) { onOpenAlbum(albumName, tracks) }) {
+                Column(Modifier.bounceClick(1.04f) { onOpenAlbum(albumName, tracks) }) {
                     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(theme.cardFallback), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.Album, null, tint = theme.textSecondary, modifier = Modifier.size(44.dp))
                         AsyncImage(model = tracks.firstOrNull()?.albumArtUri, contentDescription = albumName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -599,7 +599,7 @@ private fun ExplorerPage(folders: List<FolderInfo>, bottomPadding: androidx.comp
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
         item { BackHeader("Проводник", "Выберите папку для прослушивания или добавления в плейлист", onBack) }
         items(folders, key = { it.path }) { folder ->
-            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).bounceClick(0.97f) { onOpenFolder(folder) }) {
+            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).bounceClick(1.03f) { onOpenFolder(folder) }) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Folder, null, tint = theme.accent, modifier = Modifier.size(30.dp))
                     Spacer(Modifier.width(12.dp))
@@ -632,7 +632,7 @@ private fun SettingsPage(settings: AppSettings, bottomPadding: androidx.compose.
                             Box(
                                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                                     .background(if (selected) theme.accent else theme.textSecondary.copy(0.14f))
-                                    .bounceClick(0.95f) { onUpdateSettings { it.copy(nowPlayingStyle = style) } }
+                                    .bounceClick(1.05f) { onUpdateSettings { it.copy(nowPlayingStyle = style) } }
                                     .padding(vertical = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) { Text(style.label, color = if (selected) theme.onAccent else theme.textPrimary, fontWeight = FontWeight.Medium) }
@@ -651,7 +651,7 @@ private fun SettingsPage(settings: AppSettings, bottomPadding: androidx.compose.
                             Box(
                                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                                     .background(if (selected) theme.accent else theme.textSecondary.copy(0.14f))
-                                    .bounceClick(0.95f) { onUpdateSettings { it.copy(isDarkTheme = dark) } }
+                                    .bounceClick(1.05f) { onUpdateSettings { it.copy(isDarkTheme = dark) } }
                                     .padding(vertical = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) { Text(label, color = if (selected) theme.onAccent else theme.textPrimary, fontWeight = FontWeight.Medium) }
@@ -670,7 +670,7 @@ private fun SettingsPage(settings: AppSettings, bottomPadding: androidx.compose.
                             Box(
                                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                                     .background(if (selected) theme.accent else theme.textSecondary.copy(0.14f))
-                                    .bounceClick(0.95f) { onUpdateSettings { it.copy(glassLevel = level) } }
+                                    .bounceClick(1.05f) { onUpdateSettings { it.copy(glassLevel = level) } }
                                     .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) { Text(level.label, fontSize = 12.sp, color = if (selected) theme.onAccent else theme.textPrimary, fontWeight = FontWeight.Medium) }
@@ -692,8 +692,8 @@ private fun SettingsPage(settings: AppSettings, bottomPadding: androidx.compose.
 
                             Box(
                                 modifier = Modifier.size(38.dp).clip(CircleShape).background(circleColor)
-                                    .border(1.dp, theme.textSecondary.copy(0.3f), CircleShape)
-                                    .bounceClick(0.9f) { onUpdateSettings { it.copy(accentColorHex = hex) } },
+                                    .border(1.dp, if (theme.isDark) Color.White.copy(0.18f) else Color.Black.copy(0.12f), CircleShape)
+                                    .bounceClick(1.10f) { onUpdateSettings { it.copy(accentColorHex = hex) } },
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (selected) Icon(Icons.Rounded.Check, null, tint = checkTint, modifier = Modifier.size(19.dp))

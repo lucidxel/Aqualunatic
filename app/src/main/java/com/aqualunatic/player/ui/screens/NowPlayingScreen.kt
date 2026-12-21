@@ -144,7 +144,7 @@ fun NowPlayingScreen(
                         .height(5.dp)
                         .clip(CircleShape)
                         .background(fgPrimary.copy(0.36f))
-                        .bounceClick(0.9f, onCollapse)
+                        .bounceClick(1.08f, onCollapse)
                 )
 
                 Box(
@@ -235,7 +235,7 @@ fun NowPlayingScreen(
                             .height(5.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(0.55f))
-                            .bounceClick(0.9f, onCollapse)
+                            .bounceClick(1.08f, onCollapse)
                     )
 
                     Box(
@@ -320,7 +320,7 @@ private fun ControlsBlock(
             Spacer(Modifier.width(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    modifier = Modifier.size(34.dp).clip(CircleShape).background(circleBtnBg).bounceClick(0.88f, onToggleFavorite),
+                    modifier = Modifier.size(34.dp).clip(CircleShape).background(circleBtnBg).bounceClick(1.10f, onToggleFavorite),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -331,7 +331,7 @@ private fun ControlsBlock(
                     )
                 }
                 Box(
-                    modifier = Modifier.size(34.dp).clip(CircleShape).background(circleBtnBg).bounceClick(0.88f, onCycleRepeat),
+                    modifier = Modifier.size(34.dp).clip(CircleShape).background(circleBtnBg).bounceClick(1.10f, onCycleRepeat),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Rounded.MoreHoriz, null, tint = fgPrimary, modifier = Modifier.size(19.dp))
@@ -352,13 +352,13 @@ private fun ControlsBlock(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(64.dp).clip(CircleShape).bounceClick(0.84f, onPrevious), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(64.dp).clip(CircleShape).bounceClick(1.12f, onPrevious), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.FastRewind, null, tint = fgPrimary, modifier = Modifier.size(44.dp))
             }
-            Box(Modifier.size(74.dp).clip(CircleShape).bounceClick(0.82f, onPlayPause), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(74.dp).clip(CircleShape).bounceClick(1.15f, onPlayPause), contentAlignment = Alignment.Center) {
                 Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = fgPrimary, modifier = Modifier.size(56.dp))
             }
-            Box(Modifier.size(64.dp).clip(CircleShape).bounceClick(0.84f, onNext), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(64.dp).clip(CircleShape).bounceClick(1.12f, onNext), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.FastForward, null, tint = fgPrimary, modifier = Modifier.size(44.dp))
             }
         }

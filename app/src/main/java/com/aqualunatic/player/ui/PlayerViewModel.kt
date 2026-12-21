@@ -46,7 +46,7 @@ enum class AppTab {
 
 data class AppSettings(
     val isDarkTheme: Boolean = true,
-    val glassLevel: GlassLevel = GlassLevel.TRANSPARENT,
+    val glassLevel: GlassLevel = GlassLevel.STANDARD,
     val nowPlayingStyle: NowPlayingStyle = NowPlayingStyle.NEW,
     val accentColorHex: Long = ACCENT_MONOCHROME,
     val dynamicBackground: Boolean = false,
@@ -323,7 +323,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadSettings() = AppSettings(
         isDarkTheme = prefs.getBoolean("dark_theme", true),
-        glassLevel = runCatching { GlassLevel.valueOf(prefs.getString("glass_level", GlassLevel.TRANSPARENT.name)!!) }.getOrDefault(GlassLevel.TRANSPARENT),
+        glassLevel = runCatching { GlassLevel.valueOf(prefs.getString("glass_level", GlassLevel.STANDARD.name)!!) }.getOrDefault(GlassLevel.STANDARD),
         nowPlayingStyle = runCatching { NowPlayingStyle.valueOf(prefs.getString("np_style", NowPlayingStyle.NEW.name)!!) }.getOrDefault(NowPlayingStyle.NEW),
         accentColorHex = prefs.getLong("accent_hex", ACCENT_MONOCHROME),
         dynamicBackground = prefs.getBoolean("dynamic_bg", false),

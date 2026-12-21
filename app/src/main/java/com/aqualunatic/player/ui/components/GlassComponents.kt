@@ -32,6 +32,9 @@ import com.aqualunatic.player.ui.AppSettings
 import com.aqualunatic.player.ui.GlassLevel
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.hazeGlass
 
@@ -94,11 +97,11 @@ fun ProvideAqualunaticTheme(
     )
 }
 
-fun Modifier.bounceClick(scaleDown: Float = 0.96f, onClick: () -> Unit): Modifier = composed {
+fun Modifier.bounceClick(scaleOnPress: Float = 1.04f, onClick: () -> Unit): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) scaleDown else 1f,
+        targetValue = if (pressed) scaleOnPress else 1f,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
         label = "bounce"
     )
@@ -143,44 +146,61 @@ fun LiquidGlassSurface(
     val settings = LocalAppSettings.current
     val level = if (forceClear) GlassLevel.TRANSPARENT else settings.glassLevel
 
-    val tintColor = when {
-        theme.isDark && level == GlassLevel.TRANSPARENT -> Color(0xFF0A0C12).copy(alpha = 0.12f)
-        theme.isDark && level == GlassLevel.STANDARD -> Color(0xFF0A0C12).copy(alpha = 0.28f)
-        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF0A0C12).copy(alpha = 0.56f)
-        !theme.isDark && level == GlassLevel.TRANSPARENT -> Color.White.copy(alpha = 0.24f)
-        !theme.isDark && level == GlassLevel.STANDARD -> Color.White.copy(alpha = 0.46f)
-        else -> Color.White.copy(alpha = 0.72f)
-    }
-
-    val bgColor = when {
-        theme.isDark && level == GlassLevel.FROSTED -> Color(0xFF090B10).copy(alpha = 0.28f)
-        !theme.isDark && level == GlassLevel.FROSTED -> Color.White.copy(alpha = 0.35f)
-        else -> Color.Transparent
-    }
-
-    // Используем GlassStyle.clear как базу для Прозрачного и Стандартного, чтобы не было серой мути
-    val baseStyle = if (level == GlassLevel.FROSTED) GlassStyle.regular else GlassStyle.clear
-    val glassStyle = remember(shape, tintColor, bgColor, theme.isDark, level) {
-        baseStyle.then {
-            shape(shape)
-            tint(tintColor)
-            backgroundColor(bgColor)
-            edgeShadow(Color.Transparent)
-            specularIntensity(if (theme.isDark) 0.58f else 0.80f)
+    val surfaceModifier = if (level == GlassLevel.FROSTED) {
+        val blurBg = if (theme.isDark) Color(0xFF14161D).copy(alpha = 0.45f) else Color(0xFFF6F7FB).copy(alpha = 0.55f)
+        val blurTint = if (theme.isDark) Color(0xFF1C1E26).copy(alpha = 0.52f) else Color.White.copy(alpha = 0.62f)
+        val fallbackTint = if (theme.isDark) Color(0xFF181A22).copy(alpha = 0.86f) else Color(0xFFF5F6FA).copy(alpha = 0.90f)
+        val blurStyle = remember(theme.isDark, blurBg, blurTint, fallbackTint) {
+            HazeBlurStyle {
+                blurEnabled(true)
+                blurRadius(18.dp)
+                noiseFactor(0.03f)
+                backgroundColor(blurBg)
+                colorEffects(listOf(HazeColorEffect.tint(blurTint)))
+                fallbackColorEffect(HazeColorEffect.tint(fallbackTint))
+            }
         }
+        Modifier.hazeBlur(input = HazeInput.Sources(hazeState), style = blurStyle)
+    } else {
+        val tintColor = when {
+            theme.isDark && level == GlassLevel.TRANSPARENT -> Color(0xFF0A0C12).copy(alpha = 0.28f)
+            theme.isDark -> Color(0xFF101218).copy(alpha = 0.34f)
+            level == GlassLevel.TRANSPARENT -> Color.White.copy(alpha = 0.46f)
+            else -> Color.White.copy(alpha = 0.56f)
+        }
+
+        val bgColor = when {
+            theme.isDark && level == GlassLevel.STANDARD -> Color(0xFF090B10).copy(alpha = 0.16f)
+            !theme.isDark && level == GlassLevel.STANDARD -> Color.White.copy(alpha = 0.22f)
+            else -> Color.Transparent
+        }
+
+        val baseStyle = if (level == GlassLevel.TRANSPARENT) GlassStyle.clear else GlassStyle.regular
+        val specular = when {
+            level == GlassLevel.TRANSPARENT && theme.isDark -> 0.58f
+            level == GlassLevel.TRANSPARENT -> 0.80f
+            theme.isDark -> 0.42f
+            else -> 0.60f
+        }
+        val glassStyle = remember(shape, tintColor, bgColor, theme.isDark, level, specular) {
+            baseStyle.then {
+                shape(shape)
+                tint(tintColor)
+                backgroundColor(bgColor)
+                edgeShadow(Color.Transparent)
+                specularIntensity(specular)
+            }
+        }
+        Modifier.hazeGlass(input = HazeInput.Sources(hazeState), style = glassStyle)
     }
 
-    val borderBrush = if (theme.isDark) {
-        Brush.linearGradient(listOf(Color.White.copy(0.42f), Color.White.copy(0.08f), Color.White.copy(0.22f)))
-    } else {
-        Brush.linearGradient(listOf(Color.White, Color.Black.copy(0.08f), Color.White.copy(0.85f)))
-    }
+    val borderColor = if (theme.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
 
     Box(
         modifier = modifier
             .clip(shape)
-            .hazeGlass(input = HazeInput.Sources(hazeState), style = glassStyle)
-            .then(if (showBorder) Modifier.border(0.8.dp, borderBrush, shape) else Modifier),
+            .then(surfaceModifier)
+            .then(if (showBorder) Modifier.border(1.dp, borderColor, shape) else Modifier),
         content = content
     )
 }
@@ -193,16 +213,12 @@ fun GlassCard(
 ) {
     val theme = LocalAquaColors.current
     val fill = if (theme.isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.78f)
-    val border = if (theme.isDark) {
-        Brush.linearGradient(listOf(Color.White.copy(0.22f), Color.White.copy(0.05f)))
-    } else {
-        Brush.linearGradient(listOf(Color.White, Color.Black.copy(0.06f)))
-    }
+    val borderColor = if (theme.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
     Box(
         modifier = modifier
             .clip(shape)
             .background(fill)
-            .border(0.7.dp, border, shape),
+            .border(1.dp, borderColor, shape),
         content = content
     )
 }
