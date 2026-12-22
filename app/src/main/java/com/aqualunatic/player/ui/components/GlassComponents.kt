@@ -125,23 +125,28 @@ fun LiquidGlassSurface(
     val intensity = settings.glassIntensity
 
     val surfaceModifier = if (mode == GlassStyleMode.BLUR) {
-        val radius = if (intensity == GlassIntensity.HIGH) 16.dp else 7.dp
+        val isStrong = intensity == GlassIntensity.HIGH
+        val radius = if (isStrong) 42.dp else 5.dp
         val blurBg = if (theme.isDark) {
-            Color(0xFF161619).copy(alpha = if (intensity == GlassIntensity.HIGH) 0.44f else 0.52f)
+            if (isStrong) Color(0xFF141418).copy(alpha = 0.86f) else Color(0xFF28282C).copy(alpha = 0.42f)
         } else {
-            Color(0xFFF6F7FB).copy(alpha = if (intensity == GlassIntensity.HIGH) 0.50f else 0.62f)
+            if (isStrong) Color(0xFFF4F5F8).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.56f)
         }
         val blurTint = if (theme.isDark) {
-            Color(0xFF1F1F24).copy(alpha = if (intensity == GlassIntensity.HIGH) 0.42f else 0.34f)
+            if (isStrong) Color(0xFF1B1B20).copy(alpha = 0.82f) else Color(0xFF2E2E34).copy(alpha = 0.28f)
         } else {
-            Color.White.copy(alpha = if (intensity == GlassIntensity.HIGH) 0.52f else 0.42f)
+            if (isStrong) Color.White.copy(alpha = 0.84f) else Color.White.copy(alpha = 0.34f)
         }
-        val fallbackTint = if (theme.isDark) Color(0xFF181A20).copy(alpha = 0.88f) else Color(0xFFF5F6FA).copy(alpha = 0.92f)
+        val fallbackTint = if (theme.isDark) {
+            Color(0xFF181A20).copy(alpha = if (isStrong) 0.94f else 0.72f)
+        } else {
+            Color(0xFFF5F6FA).copy(alpha = if (isStrong) 0.94f else 0.78f)
+        }
         val blurStyle = remember(theme.isDark, radius, blurBg, blurTint, fallbackTint) {
             HazeBlurStyle {
                 blurEnabled(true)
                 blurRadius(radius)
-                noiseFactor(0.02f)
+                noiseFactor(if (isStrong) 0.03f else 0.01f)
                 backgroundColor(blurBg)
                 colorEffects(listOf(HazeColorEffect.tint(blurTint)))
                 fallbackColorEffect(HazeColorEffect.tint(fallbackTint))
@@ -151,21 +156,21 @@ fun LiquidGlassSurface(
     } else {
         val isHighClear = intensity == GlassIntensity.HIGH
         val tintColor = when {
-            theme.isDark && isHighClear -> Color(0xFF0A0C12).copy(alpha = 0.24f)
-            theme.isDark -> Color(0xFF14161C).copy(alpha = 0.52f)
-            isHighClear -> Color.White.copy(alpha = 0.38f)
-            else -> Color.White.copy(alpha = 0.68f)
+            theme.isDark && isHighClear -> Color(0xFF0A0C12).copy(alpha = 0.22f)
+            theme.isDark -> Color(0xFF1A1C22).copy(alpha = 0.56f)
+            isHighClear -> Color.White.copy(alpha = 0.34f)
+            else -> Color.White.copy(alpha = 0.70f)
         }
         val bgColor = when {
-            theme.isDark && !isHighClear -> Color(0xFF0C0E14).copy(alpha = 0.22f)
-            !theme.isDark && !isHighClear -> Color.White.copy(alpha = 0.28f)
+            theme.isDark && !isHighClear -> Color(0xFF101218).copy(alpha = 0.26f)
+            !theme.isDark && !isHighClear -> Color.White.copy(alpha = 0.30f)
             else -> Color.Transparent
         }
         val baseStyle = if (isHighClear) GlassStyle.clear else GlassStyle.regular
         val specular = when {
-            isHighClear && theme.isDark -> 0.62f
-            isHighClear -> 0.82f
-            theme.isDark -> 0.38f
+            isHighClear && theme.isDark -> 0.65f
+            isHighClear -> 0.84f
+            theme.isDark -> 0.40f
             else -> 0.56f
         }
         val glassStyle = remember(shape, tintColor, bgColor, theme.isDark, intensity, specular) {
@@ -180,13 +185,13 @@ fun LiquidGlassSurface(
         Modifier.hazeGlass(input = HazeInput.Sources(hazeState), style = glassStyle)
     }
 
-    val borderColor = if (theme.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
+    val borderColor = if (theme.isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.12f)
 
     Box(
         modifier = modifier
             .clip(shape)
             .then(surfaceModifier)
-            .then(if (showBorder) Modifier.border(1.dp, borderColor, shape) else Modifier),
+            .then(if (showBorder) Modifier.border(1.2.dp, borderColor, shape) else Modifier),
         content = content
     )
 }
@@ -199,12 +204,12 @@ fun GlassCard(
 ) {
     val theme = LocalAquaColors.current
     val fill = if (theme.isDark) Color(0xFF1C1C1E) else Color.White
-    val borderColor = if (theme.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+    val borderColor = if (theme.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
     Box(
         modifier = modifier
             .clip(shape)
             .background(fill)
-            .border(1.dp, borderColor, shape),
+            .border(1.2.dp, borderColor, shape),
         content = content
     )
 }
