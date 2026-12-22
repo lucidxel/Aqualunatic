@@ -88,7 +88,7 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
     val miniArtAnchor = remember { ArtAnchor() }
     val isNowPlayingVisible by remember { derivedStateOf { expandProgress.value > 0.005f } }
 
-    val iosSpring = remember { spring<Float>(dampingRatio = 0.84f, stiffness = 480f) }
+    val iosSpring = remember { spring<Float>(dampingRatio = 0.88f, stiffness = 400f) }
 
     val openNowPlaying: (Float) -> Unit = { velY ->
         scope.launch {
@@ -196,7 +196,6 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                 onUpdateSettings = vm::updateSettings
             )
 
-            // Only composed when visible -> zero invisible touch interception when collapsed!
             if (state.currentTrack != null && isNowPlayingVisible) {
                 NowPlayingScreen(
                     state = state,
