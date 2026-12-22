@@ -34,10 +34,12 @@ import com.aqualunatic.player.ui.components.LiquidAmbientBackground
 import com.aqualunatic.player.ui.components.LiquidGlassSurface
 import com.aqualunatic.player.ui.components.LocalAquaColors
 import com.aqualunatic.player.ui.components.ProvideAqualunaticTheme
+import com.aqualunatic.player.ui.screens.ArtAnchor
 import com.aqualunatic.player.ui.screens.LibraryScreen
 import com.aqualunatic.player.ui.screens.NowPlayingScreen
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -74,27 +76,41 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AqualunaticRoot(vm: PlayerViewModel) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val state by vm.uiState.collectAsStateWithLifecycle()
     val theme = LocalAquaColors.current
     val hazeState = rememberHazeState()
     val scope = rememberCoroutineScope()
-    val screenHeightPx = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
-    val expandProgress = remember { Animatable(0f) }
-    val isNowPlayingVisible by remember { derivedStateOf { expandProgress.value > 0.005f } }
+    val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
+    val sheetCornerPx = remember(density) { with(density) { 28.dp.toPx() } }
 
-    val openNowPlaying: () -> Unit = {
+    val expandProgress = remember { Animatable(0f) }
+    val miniArtAnchor = remember { ArtAnchor() }
+    val isNowPlayingVisible by remember { derivedStateOf { expandProgress.value > 0.01f } }
+
+    val iosSpring = remember { spring<Float>(dampingRatio = 0.88f, stiffness = 360f) }
+
+    val openNowPlaying: (Float) -> Unit = { velY ->
         scope.launch {
-            expandProgress.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 420f))
+            expandProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = iosSpring,
+                initialVelocity = (-velY / screenHeightPx).coerceIn(-6f, 6f)
+            )
         }
     }
-    val closeNowPlaying: () -> Unit = {
+    val closeNowPlaying: (Float) -> Unit = { velY ->
         scope.launch {
-            expandProgress.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 440f))
+            expandProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = iosSpring,
+                initialVelocity = (-velY / screenHeightPx).coerceIn(-6f, 6f)
+            )
         }
     }
 
     BackHandler(enabled = isNowPlayingVisible) {
-        closeNowPlaying()
+        closeNowPlaying(0f)
     }
 
     val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
@@ -118,13 +134,17 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
         )
 
         if (!hasPermission) {
-            LiquidGlassSurface(hazeState, Modifier.align(Alignment.Center).padding(24.dp), RoundedCornerShape(28.dp)) {
+            LiquidGlassSurface(hazeState, Modifier.align(Alignment.Center).padding(24.dp), RoundedCornerShape(30.dp)) {
                 Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Доступ к музыке", fontWeight = FontWeight.Bold, color = theme.textPrimary)
                     Spacer(Modifier.height(8.dp))
                     Text("Разрешите чтение аудиофайлов, чтобы Aqualunatic нашёл треки на устройстве.", color = theme.textSecondary)
                     Spacer(Modifier.height(16.dp))
-                    Button(onClick = { launcher.launch(permission) }, colors = ButtonDefaults.buttonColors(containerColor = theme.accent)) {
+                    Button(
+                        onClick = { launcher.launch(permission) },
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = theme.accent)
+                    ) {
                         Text("Разрешить", color = theme.onAccent)
                     }
                 }
@@ -134,32 +154,44 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                 state = state,
                 hazeState = hazeState,
                 isNowPlayingOpen = isNowPlayingVisible,
+                expandProgress = expandProgress,
+                miniArtAnchor = miniArtAnchor,
                 modifier = Modifier.graphicsLayer {
                     val p = expandProgress.value.coerceIn(0f, 1f)
-                    val s = 1f - 0.05f * p
+                    val s = 1f - 0.055f * p
                     scaleX = s
                     scaleY = s
-                    alpha = 1f - 0.30f * p
+                    alpha = 1f - 0.28f * p
+                    if (p > 0.001f) {
+                        shape = RoundedCornerShape(sheetCornerPx * p)
+                        clip = true
+                    }
                 },
                 onTabSelect = vm::selectTab,
-                onToggleSearch = vm::toggleSearch,
+                onOpenSubPage = vm::openSubPage,
                 onSearchChange = vm::updateSearch,
                 onPlayFromList = { track, list, title -> vm.playFromList(track, list, title) },
-                onMiniPlayerClick = openNowPlaying,
+                onPlayShuffleMix = { title, list -> vm.playShuffleMix(title, list) },
+                onMiniPlayerClick = { openNowPlaying(0f) },
                 onMiniPlayerDragDelta = { dy ->
-                    scope.launch {
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         expandProgress.snapTo((expandProgress.value - dy / screenHeightPx).coerceIn(0f, 1f))
                     }
                 },
                 onMiniPlayerDragEnd = { velY ->
-                    if (velY < -420f || expandProgress.value > 0.14f) openNowPlaying() else closeNowPlaying()
+                    val shouldOpen = velY < -360f || (velY <= 360f && expandProgress.value > 0.18f)
+                    if (shouldOpen) openNowPlaying(velY) else closeNowPlaying(velY)
                 },
                 onPlayPauseClick = vm::togglePlayPause,
                 onNextClick = vm::next,
                 onPrevClick = vm::previous,
                 onToggleFavorite = vm::toggleFavorite,
+                onTogglePinAlbum = vm::togglePinAlbum,
+                onTogglePinFolder = vm::togglePinFolder,
+                onRemovePinned = vm::removePinnedItem,
                 onAddFolderToPlaylist = vm::addTracksToPlaylist,
                 onDeletePlaylist = vm::deletePlaylist,
+                onRefreshLibrary = vm::loadLibrary,
                 onUpdateSettings = vm::updateSettings
             )
 
@@ -169,6 +201,8 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                     progressFlow = vm.progress,
                     expandProgress = expandProgress,
                     screenHeightPx = screenHeightPx,
+                    miniArtAnchor = miniArtAnchor,
+                    isInteractive = isNowPlayingVisible,
                     onCollapse = closeNowPlaying,
                     onExpand = openNowPlaying,
                     onPlayPause = vm::togglePlayPause,
