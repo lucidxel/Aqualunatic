@@ -1,4 +1,3 @@
-```kotlin
 package com.aqualunatic.player.ui.screens
 
 import android.content.Context
@@ -972,4 +971,3 @@ private fun VolumeSliderRow(fgPrimary: Color, fgSecondary: Color) {
         Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = fgSecondary, modifier = Modifier.size(18.dp))
     }
 }
-```
