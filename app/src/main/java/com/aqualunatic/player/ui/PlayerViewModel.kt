@@ -1,3 +1,4 @@
+```kotlin
 package com.aqualunatic.player.ui
 
 import android.app.Application
@@ -297,15 +298,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun isAlbumPinned(albumName: String): Boolean =
-        _uiState.value.pinnedItems.any { it.type == "ALBUM" && it.key == albumName }
-
-    fun isFolderPinned(folderPath: String): Boolean =
-        _uiState.value.pinnedItems.any { it.type == "FOLDER" && it.key == folderPath }
-
-    fun isPlaylistPinned(playlistId: String): Boolean =
-        _uiState.value.pinnedItems.any { it.type == "PLAYLIST" && it.key == playlistId }
-
     fun togglePinAlbum(albumName: String) {
         togglePinItem(PinnedItem(type = "ALBUM", key = albumName, title = albumName))
     }
@@ -595,3 +587,4 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         super.onCleared()
     }
 }
+```
