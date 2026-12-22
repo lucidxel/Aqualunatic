@@ -54,11 +54,11 @@ val LocalAquaColors = compositionLocalOf {
     AqualunaticColors(
         isDark = true,
         accent = Color.White,
-        onAccent = Color(0xFF101218),
-        background = Color(0xFF07080D),
+        onAccent = Color(0xFF000000),
+        background = Color(0xFF000000),
         textPrimary = Color.White,
-        textSecondary = Color.White.copy(alpha = 0.7f),
-        cardFallback = Color(0xFF161822)
+        textSecondary = Color.White.copy(alpha = 0.62f),
+        cardFallback = Color(0xFF1C1C1E)
     )
 }
 
@@ -70,25 +70,17 @@ fun ProvideAqualunaticTheme(
     content: @Composable () -> Unit
 ) {
     val isDark = settings.isDarkTheme
-    val isMono = settings.accentColorHex == ACCENT_MONOCHROME
-    val accent = when {
-        isMono && isDark -> Color.White
-        isMono && !isDark -> Color(0xFF101218)
-        else -> Color(settings.accentColorHex)
-    }
-    val onAccent = when {
-        isMono && isDark -> Color(0xFF101218)
-        else -> Color.White
-    }
+    val accent = if (isDark) Color.White else Color(0xFF111114)
+    val onAccent = if (isDark) Color(0xFF000000) else Color.White
 
     val colors = AqualunaticColors(
         isDark = isDark,
         accent = accent,
         onAccent = onAccent,
-        background = if (isDark) Color(0xFF07080D) else Color(0xFFF7F8FC),
-        textPrimary = if (isDark) Color.White else Color(0xFF101218),
-        textSecondary = if (isDark) Color.White.copy(alpha = 0.68f) else Color(0xFF101218).copy(alpha = 0.62f),
-        cardFallback = if (isDark) Color(0xFF161822) else Color.White.copy(alpha = 0.88f)
+        background = if (isDark) Color(0xFF000000) else Color(0xFFF2F2F7),
+        textPrimary = if (isDark) Color.White else Color(0xFF111114),
+        textSecondary = if (isDark) Color.White.copy(alpha = 0.60f) else Color(0xFF111114).copy(alpha = 0.56f),
+        cardFallback = if (isDark) Color(0xFF1C1C1E) else Color.White
     )
     CompositionLocalProvider(
         LocalAquaColors provides colors,
@@ -117,19 +109,10 @@ fun LiquidAmbientBackground(
     modifier: Modifier = Modifier
 ) {
     val theme = LocalAquaColors.current
-    val baseBg = theme.background
-    val topTarget = when {
-        theme.isDark && dynamicEnabled -> colors.primary.copy(alpha = 0.18f)
-        theme.isDark && !dynamicEnabled -> theme.accent.copy(alpha = 0.10f)
-        !theme.isDark && dynamicEnabled -> lerp(colors.secondary, Color.White, 0.72f)
-        else -> Color(0xFFE4EDFF)
-    }
-    val topColor by animateColorAsState(topTarget, tween(650), label = "topTint")
-
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(colors = listOf(topColor, baseBg, baseBg)))
+            .background(theme.background)
     )
 }
 
@@ -208,12 +191,12 @@ fun LiquidGlassSurface(
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    shape: RoundedCornerShape = RoundedCornerShape(22.dp),
+    shape: RoundedCornerShape = RoundedCornerShape(18.dp),
     content: @Composable BoxScope.() -> Unit
 ) {
     val theme = LocalAquaColors.current
-    val fill = if (theme.isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.78f)
-    val borderColor = if (theme.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
+    val fill = if (theme.isDark) Color(0xFF1C1C1E) else Color.White
+    val borderColor = if (theme.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
     Box(
         modifier = modifier
             .clip(shape)

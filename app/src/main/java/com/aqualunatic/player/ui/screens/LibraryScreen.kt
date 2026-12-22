@@ -3,10 +3,12 @@ package com.aqualunatic.player.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -27,7 +29,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
@@ -37,6 +40,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,8 +53,8 @@ import com.aqualunatic.player.model.Track
 import com.aqualunatic.player.ui.AppSettings
 import com.aqualunatic.player.ui.AppTab
 import com.aqualunatic.player.ui.GlassLevel
+import com.aqualunatic.player.ui.NowPlayingStyle
 import com.aqualunatic.player.ui.PlayerUiState
-import com.aqualunatic.player.ui.components.ACCENT_MONOCHROME
 import com.aqualunatic.player.ui.components.GlassCard
 import com.aqualunatic.player.ui.components.LiquidGlassSurface
 import com.aqualunatic.player.ui.components.LocalAquaColors
@@ -58,6 +62,7 @@ import com.aqualunatic.player.ui.components.bounceClick
 import com.aqualunatic.player.ui.components.formatDuration
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -85,10 +90,33 @@ fun LibraryScreen(
 ) {
     val theme = LocalAquaColors.current
     val scope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val searchFocusRequester = remember { FocusRequester() }
     var menuExpanded by remember { mutableStateOf(false) }
     var folderDialogTarget by remember { mutableStateOf<FolderInfo?>(null) }
     var selectedGroupTitle by remember { mutableStateOf<String?>(null) }
     var selectedGroupTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+
+    val filteredQueue = remember(state.queueTracks, state.searchQuery) {
+        if (state.searchQuery.isBlank()) state.queueTracks
+        else state.queueTracks.filter {
+            it.title.contains(state.searchQuery, true) ||
+                it.artist.contains(state.searchQuery, true) ||
+                it.album.contains(state.searchQuery, true)
+        }
+    }
+
+    LaunchedEffect(state.searchVisible) {
+        if (state.searchVisible) {
+            delay(80)
+            runCatching {
+                searchFocusRequester.requestFocus()
+                keyboardController?.show()
+            }
+        } else {
+            keyboardController?.hide()
+        }
+    }
 
     val canGoBack = !isNowPlayingOpen && (menuExpanded || selectedGroupTitle != null || state.searchVisible || state.activeTab != AppTab.QUEUE)
     BackHandler(enabled = canGoBack) {
@@ -111,8 +139,13 @@ fun LibraryScreen(
         AnimatedContent(
             targetState = Pair(state.activeTab, selectedGroupTitle),
             transitionSpec = {
-                (fadeIn() + slideInHorizontally { if (targetState.second != null || targetState.first != AppTab.QUEUE) it / 8 else -it / 8 }) togetherWith
-                    (fadeOut() + slideOutHorizontally { if (targetState.second != null || targetState.first != AppTab.QUEUE) -it / 8 else it / 8 })
+                val forward = targetState.second != null ||
+                    (initialState.second == null && targetState.first != AppTab.QUEUE && initialState.first == AppTab.QUEUE)
+                val offsetDivisor = 12
+                val animSpec = tween<IntOffset>(durationMillis = 260, easing = FastOutSlowInEasing)
+                val fadeSpec = tween<Float>(durationMillis = 200, easing = FastOutSlowInEasing)
+                (fadeIn(fadeSpec) + slideInHorizontally(animSpec) { if (forward) it / offsetDivisor else -it / offsetDivisor }) togetherWith
+                    (fadeOut(fadeSpec) + slideOutHorizontally(animSpec) { if (forward) -it / offsetDivisor else it / offsetDivisor })
             },
             label = "tabs",
             modifier = Modifier.fillMaxSize().hazeSource(hazeState)
@@ -133,8 +166,8 @@ fun LibraryScreen(
                 when (tab) {
                     AppTab.QUEUE -> TrackListPage(
                         title = state.queueTitle,
-                        subtitle = "${state.filteredQueue.size} треков",
-                        tracks = state.filteredQueue,
+                        subtitle = "${filteredQueue.size} треков",
+                        tracks = filteredQueue,
                         currentId = state.currentTrack?.id,
                         favoriteIds = state.favoriteIds,
                         bottomPadding = bottomPadding,
@@ -224,8 +257,15 @@ fun LibraryScreen(
                                     },
                                     onDrag = { change, amount ->
                                         velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                        if (!verticalActive && abs(amount.y) > abs(amount.x) && amount.y < 0f) verticalActive = true
-                                        if (verticalActive) onMiniPlayerDragDelta(amount.y) else dragX += amount.x
+                                        if (!verticalActive && amount.y < -2f && abs(amount.y) > abs(amount.x) * 0.7f) {
+                                            verticalActive = true
+                                        }
+                                        if (verticalActive) {
+                                            change.consume()
+                                            onMiniPlayerDragDelta(amount.y)
+                                        } else {
+                                            dragX += amount.x
+                                        }
                                     }
                                 )
                             }
@@ -268,10 +308,10 @@ fun LibraryScreen(
 
             AnimatedVisibility(
                 visible = state.searchVisible && !menuExpanded,
-                enter = expandVertically(spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow), expandFrom = Alignment.Bottom) +
-                    scaleIn(initialScale = 0.94f, transformOrigin = TransformOrigin(0.5f, 1f)) + fadeIn(),
+                enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium), expandFrom = Alignment.Bottom) +
+                    scaleIn(initialScale = 0.96f, transformOrigin = TransformOrigin(0.5f, 1f)) + fadeIn(tween(180)),
                 exit = shrinkVertically(shrinkTowards = Alignment.Bottom) +
-                    scaleOut(targetScale = 0.94f, transformOrigin = TransformOrigin(0.5f, 1f)) + fadeOut()
+                    scaleOut(targetScale = 0.96f, transformOrigin = TransformOrigin(0.5f, 1f)) + fadeOut(tween(150))
             ) {
                 LiquidGlassSurface(hazeState, Modifier.fillMaxWidth().height(54.dp), RoundedCornerShape(28.dp)) {
                     Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -285,7 +325,9 @@ fun LibraryScreen(
                                 singleLine = true,
                                 textStyle = TextStyle(color = theme.textPrimary, fontSize = 15.sp),
                                 cursorBrush = SolidColor(theme.accent),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(searchFocusRequester)
                             )
                         }
                         IconButton(onClick = onToggleSearch) { Icon(Icons.Rounded.Close, null, tint = theme.textSecondary) }
@@ -615,119 +657,234 @@ private fun ExplorerPage(folders: List<FolderInfo>, bottomPadding: androidx.comp
 }
 
 @Composable
-private fun SettingsPage(settings: AppSettings, bottomPadding: androidx.compose.ui.unit.Dp, onBack: () -> Unit, onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit) {
+private fun SettingsPage(
+    settings: AppSettings,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    onBack: () -> Unit,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
+) {
     val theme = LocalAquaColors.current
-    val accents = listOf(ACCENT_MONOCHROME, 0xFFE54868L, 0xFF5AC8FAL, 0xFF6E7BF2L, 0xFF9D7BF2L, 0xFF3EC995L)
+    val dividerColor = if (theme.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f)
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding)
+    ) {
         item { BackHeader("Настройки", onBack = onBack) }
+
         item {
-            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
-                Column(Modifier.padding(18.dp)) {
-                    Text("Дизайн Now Playing", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        com.aqualunatic.player.ui.NowPlayingStyle.entries.forEach { style ->
-                            val selected = settings.nowPlayingStyle == style
-                            Box(
-                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                    .background(if (selected) theme.accent else theme.textSecondary.copy(0.14f))
-                                    .bounceClick(1.05f) { onUpdateSettings { it.copy(nowPlayingStyle = style) } }
-                                    .padding(vertical = 12.dp),
-                                contentAlignment = Alignment.Center
-                            ) { Text(style.label, color = if (selected) theme.onAccent else theme.textPrimary, fontWeight = FontWeight.Medium) }
-                        }
+            SettingsSectionHeader("ОФОРМЛЕНИЕ")
+            GlassCard(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Text("Тема", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = theme.textPrimary)
+                        Spacer(Modifier.height(10.dp))
+                        AppleSegmentedRow(
+                            options = listOf(true to "Тёмная", false to "Светлая"),
+                            selected = settings.isDarkTheme,
+                            onSelect = { dark -> onUpdateSettings { it.copy(isDarkTheme = dark) } }
+                        )
+                    }
+                    HorizontalDivider(Modifier.padding(start = 16.dp), color = dividerColor)
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Text("Поверхности", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = theme.textPrimary)
+                        Spacer(Modifier.height(10.dp))
+                        AppleSegmentedRow(
+                            options = listOf(
+                                GlassLevel.FROSTED to "Матовый",
+                                GlassLevel.STANDARD to "Стандартный",
+                                GlassLevel.TRANSPARENT to "Прозрачный"
+                            ),
+                            selected = settings.glassLevel,
+                            onSelect = { level -> onUpdateSettings { it.copy(glassLevel = level) } }
+                        )
+                    }
+                    HorizontalDivider(Modifier.padding(start = 16.dp), color = dividerColor)
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Text("Экран Now Playing", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = theme.textPrimary)
+                        Spacer(Modifier.height(10.dp))
+                        AppleSegmentedRow(
+                            options = NowPlayingStyle.entries.map { it to it.label },
+                            selected = settings.nowPlayingStyle,
+                            onSelect = { style -> onUpdateSettings { it.copy(nowPlayingStyle = style) } }
+                        )
                     }
                 }
             }
 
-            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
-                Column(Modifier.padding(18.dp)) {
-                    Text("Тема оформления", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        listOf(true to "Тёмная", false to "Светлая").forEach { (dark, label) ->
-                            val selected = settings.isDarkTheme == dark
-                            Box(
-                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                    .background(if (selected) theme.accent else theme.textSecondary.copy(0.14f))
-                                    .bounceClick(1.05f) { onUpdateSettings { it.copy(isDarkTheme = dark) } }
-                                    .padding(vertical = 12.dp),
-                                contentAlignment = Alignment.Center
-                            ) { Text(label, color = if (selected) theme.onAccent else theme.textPrimary, fontWeight = FontWeight.Medium) }
-                        }
-                    }
+            SettingsSectionHeader("ЗВУК И КАЧЕСТВО")
+            GlassCard(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.GraphicEq,
+                        title = "Оригинальное качество (Lossless)",
+                        subtitle = "Приоритет FLAC/WAV/ALAC и отключение DSP-обработки",
+                        checked = settings.losslessPriority,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(losslessPriority = v) } }
+                    )
+                    HorizontalDivider(Modifier.padding(start = 52.dp), color = dividerColor)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.QueueMusic,
+                        title = "Бесшовное воспроизведение",
+                        subtitle = "Переход между треками альбома без пауз",
+                        checked = settings.gaplessPlayback,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(gaplessPlayback = v) } }
+                    )
+                    HorizontalDivider(Modifier.padding(start = 52.dp), color = dividerColor)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.HighQuality,
+                        title = "Бейдж формата",
+                        subtitle = "Показывать FLAC / Lossless / WAV в плеере",
+                        checked = settings.showFormatBadge,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(showFormatBadge = v) } }
+                    )
                 }
             }
 
-            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
-                Column(Modifier.padding(18.dp)) {
-                    Text("Liquid Glass (прозрачность и блюр)", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GlassLevel.entries.forEach { level ->
-                            val selected = settings.glassLevel == level
-                            Box(
-                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                    .background(if (selected) theme.accent else theme.textSecondary.copy(0.14f))
-                                    .bounceClick(1.05f) { onUpdateSettings { it.copy(glassLevel = level) } }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) { Text(level.label, fontSize = 12.sp, color = if (selected) theme.onAccent else theme.textPrimary, fontWeight = FontWeight.Medium) }
-                        }
-                    }
+            SettingsSectionHeader("УПРАВЛЕНИЕ")
+            GlassCard(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.VolumeUp,
+                        title = "Ползунок громкости",
+                        subtitle = "Показывать регулятор громкости в Now Playing",
+                        checked = settings.showVolumeSlider,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(showVolumeSlider = v) } }
+                    )
+                    HorizontalDivider(Modifier.padding(start = 52.dp), color = dividerColor)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Swipe,
+                        title = "Жесты переключения",
+                        subtitle = "Свайп влево/вправо по обложке и мини-плееру",
+                        checked = settings.swipeGestures,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(swipeGestures = v) } }
+                    )
                 }
             }
 
-            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
-                Column(Modifier.padding(18.dp)) {
-                    Text("Цвет акцента", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = theme.textPrimary)
-                    Spacer(Modifier.height(12.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        accents.forEach { hex ->
-                            val selected = settings.accentColorHex == hex
-                            val isMono = hex == ACCENT_MONOCHROME
-                            val circleColor = if (isMono) (if (theme.isDark) Color.White else Color(0xFF101218)) else Color(hex)
-                            val checkTint = if (isMono && theme.isDark) Color.Black else Color.White
-
-                            Box(
-                                modifier = Modifier.size(38.dp).clip(CircleShape).background(circleColor)
-                                    .border(1.dp, if (theme.isDark) Color.White.copy(0.18f) else Color.Black.copy(0.12f), CircleShape)
-                                    .bounceClick(1.10f) { onUpdateSettings { it.copy(accentColorHex = hex) } },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (selected) Icon(Icons.Rounded.Check, null, tint = checkTint, modifier = Modifier.size(19.dp))
-                            }
-                        }
+            SettingsSectionHeader("О ПРИЛОЖЕНИИ")
+            GlassCard(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text("Aqualunatic", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = theme.textPrimary)
+                        Text("Hi-Res & Lossless Audio Player", fontSize = 12.sp, color = theme.textSecondary)
                     }
-                }
-            }
-
-            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), RoundedCornerShape(24.dp)) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Ползунок громкости", fontWeight = FontWeight.Medium, color = theme.textPrimary)
-                            Text("Показывать регулятор громкости в Now Playing", fontSize = 12.sp, color = theme.textSecondary)
-                        }
-                        Switch(checked = settings.showVolumeSlider, onCheckedChange = { v -> onUpdateSettings { it.copy(showVolumeSlider = v) } })
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Динамический фон из обложки", fontWeight = FontWeight.Medium, color = theme.textPrimary)
-                            Text("Лёгкий градиент под текущий трек", fontSize = 12.sp, color = theme.textSecondary)
-                        }
-                        Switch(checked = settings.dynamicBackground, onCheckedChange = { v -> onUpdateSettings { it.copy(dynamicBackground = v) } })
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Жесты переключения треков", fontWeight = FontWeight.Medium, color = theme.textPrimary)
-                            Text("Свайп влево/вправо по обложке и мини-плееру", fontSize = 12.sp, color = theme.textSecondary)
-                        }
-                        Switch(checked = settings.swipeGestures, onCheckedChange = { v -> onUpdateSettings { it.copy(swipeGestures = v) } })
-                    }
+                    Text("v1.0.0", fontSize = 13.sp, color = theme.textSecondary)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(text: String) {
+    val theme = LocalAquaColors.current
+    Text(
+        text = text,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        color = theme.textSecondary,
+        letterSpacing = 0.6.sp,
+        modifier = Modifier.padding(start = 32.dp, end = 20.dp, top = 22.dp, bottom = 8.dp)
+    )
+}
+
+@Composable
+private fun <T> AppleSegmentedRow(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit
+) {
+    val theme = LocalAquaColors.current
+    val trackBg = if (theme.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(trackBg)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        options.forEach { (value, label) ->
+            val isSelected = value == selected
+            val bg = if (isSelected) (if (theme.isDark) Color(0xFF3A3A3C) else Color.White) else Color.Transparent
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(bg)
+                    .bounceClick(1.04f) { onSelect(value) }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isSelected) theme.textPrimary else theme.textSecondary,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val theme = LocalAquaColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(if (theme.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.07f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = theme.textPrimary, modifier = Modifier.size(17.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = theme.textPrimary)
+            Text(subtitle, fontSize = 12.sp, color = theme.textSecondary, lineHeight = 16.sp)
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = theme.onAccent,
+                checkedTrackColor = theme.accent,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = if (theme.isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.18f),
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
     }
 }

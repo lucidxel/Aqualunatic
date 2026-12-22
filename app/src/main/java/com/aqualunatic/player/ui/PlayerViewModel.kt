@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.palette.graphics.Palette
@@ -19,7 +20,6 @@ import com.aqualunatic.player.model.FolderInfo
 import com.aqualunatic.player.model.Playlist
 import com.aqualunatic.player.model.Track
 import com.aqualunatic.player.service.PlaybackService
-import com.aqualunatic.player.ui.components.ACCENT_MONOCHROME
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.Dispatchers
@@ -46,20 +46,21 @@ enum class AppTab {
 
 data class AppSettings(
     val isDarkTheme: Boolean = true,
-    val glassLevel: GlassLevel = GlassLevel.STANDARD,
+    val glassLevel: GlassLevel = GlassLevel.FROSTED,
     val nowPlayingStyle: NowPlayingStyle = NowPlayingStyle.NEW,
-    val accentColorHex: Long = ACCENT_MONOCHROME,
-    val dynamicBackground: Boolean = false,
-    val swipeGestures: Boolean = false,
-    val showVolumeSlider: Boolean = false
+    val swipeGestures: Boolean = true,
+    val showVolumeSlider: Boolean = true,
+    val losslessPriority: Boolean = true,
+    val gaplessPlayback: Boolean = true,
+    val showFormatBadge: Boolean = true
 )
 
 data class AmbientColors(
-    val primary: Color = Color(0xFF0A4D68),
-    val secondary: Color = Color(0xFF05BFDB),
-    val tertiary: Color = Color(0xFF1B1A55),
-    val artworkTop: Color = Color(0xFF101522),
-    val artworkBottom: Color = Color(0xFF121826)
+    val primary: Color = Color(0xFF1C1C1E),
+    val secondary: Color = Color(0xFF2C2C2E),
+    val tertiary: Color = Color(0xFF141416),
+    val artworkTop: Color = Color(0xFF111114),
+    val artworkBottom: Color = Color(0xFF0A0A0C)
 )
 
 data class PlaybackProgress(
@@ -73,6 +74,9 @@ data class PlayerUiState(
     val queueTitle: String = "Очередь",
     val playlists: List<Playlist> = emptyList(),
     val favoriteIds: Set<Long> = emptySet(),
+    val folders: List<FolderInfo> = emptyList(),
+    val artists: Map<String, List<Track>> = emptyMap(),
+    val albums: Map<String, List<Track>> = emptyMap(),
     val activeTab: AppTab = AppTab.QUEUE,
     val searchVisible: Boolean = false,
     val searchQuery: String = "",
@@ -83,30 +87,18 @@ data class PlayerUiState(
     val ambientColors: AmbientColors = AmbientColors(),
     val settings: AppSettings = AppSettings(),
     val isLoading: Boolean = false
-) {
-    val filteredQueue: List<Track>
-        get() = if (searchQuery.isBlank()) queueTracks else queueTracks.filter {
-            it.title.contains(searchQuery, true) ||
-                it.artist.contains(searchQuery, true) ||
-                it.album.contains(searchQuery, true)
-        }
-
-    val folders: List<FolderInfo>
-        get() = allTracks.groupBy { it.folderPath }.map { (path, list) ->
-            FolderInfo(path = path, name = list.first().folderName, tracks = list)
-        }.sortedBy { it.name.lowercase() }
-
-    val artists: Map<String, List<Track>>
-        get() = allTracks.groupBy { it.artist }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
-
-    val albums: Map<String, List<Track>>
-        get() = allTracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
-}
+)
 
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("aqualunatic_prefs", Context.MODE_PRIVATE)
     private val repo = MusicRepository(app)
-    private val _uiState = MutableStateFlow(PlayerUiState(settings = loadSettings(), favoriteIds = loadFavorites(), playlists = loadPlaylists()))
+    private val _uiState = MutableStateFlow(
+        PlayerUiState(
+            settings = loadSettings(),
+            favoriteIds = loadFavorites(),
+            playlists = loadPlaylists()
+        )
+    )
     val uiState = _uiState.asStateFlow()
 
     private val _progress = MutableStateFlow(PlaybackProgress())
@@ -119,7 +111,27 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
         future = MediaController.Builder(app, token).buildAsync()
         future?.addListener({
-            controller = future?.get()?.also { ctrl ->
+            runCatching { future?.get() }.getOrNull()?.let { ctrl ->
+                controller = ctrl
+                applyAudioSettings(ctrl, _uiState.value.settings)
+                // Sync current service state immediately in case playback is already active
+                val activeId = ctrl.currentMediaItem?.mediaId?.toLongOrNull()
+                val activeTrack = _uiState.value.allTracks.find { it.id == activeId }
+                _uiState.update { s ->
+                    s.copy(
+                        isPlaying = ctrl.isPlaying,
+                        shuffleEnabled = ctrl.shuffleModeEnabled,
+                        repeatMode = ctrl.repeatMode,
+                        currentTrack = s.currentTrack ?: activeTrack
+                    )
+                }
+                if (activeTrack != null) {
+                    _progress.value = PlaybackProgress(
+                        positionMs = ctrl.currentPosition.coerceAtLeast(0L),
+                        durationMs = ctrl.duration.coerceAtLeast(activeTrack.durationMs)
+                    )
+                    extractPalette(activeTrack)
+                }
                 ctrl.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         _uiState.update { it.copy(isPlaying = isPlaying) }
@@ -148,10 +160,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 controller?.let { ctrl ->
                     if (ctrl.isPlaying) {
-                        _progress.value = PlaybackProgress(
-                            positionMs = ctrl.currentPosition.coerceAtLeast(0L),
-                            durationMs = ctrl.duration.coerceAtLeast(_uiState.value.currentTrack?.durationMs ?: 0L)
-                        )
+                        val pos = ctrl.currentPosition.coerceAtLeast(0L)
+                        val dur = ctrl.duration.coerceAtLeast(_uiState.value.currentTrack?.durationMs ?: 0L)
+                        val prev = _progress.value
+                        if (pos != prev.positionMs || dur != prev.durationMs) {
+                            _progress.value = PlaybackProgress(positionMs = pos, durationMs = dur)
+                        }
                     }
                 }
                 delay(250)
@@ -162,13 +176,23 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun loadLibrary() = viewModelScope.launch {
         _uiState.update { it.copy(isLoading = true) }
         val loaded = repo.loadTracks()
+        val folders = loaded.groupBy { it.folderPath }.map { (path, list) ->
+            FolderInfo(path = path, name = list.first().folderName, tracks = list)
+        }.sortedBy { it.name.lowercase() }
+        val artists = loaded.groupBy { it.artist }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+        val albums = loaded.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+
         _uiState.update { s ->
             val activeId = controller?.currentMediaItem?.mediaId?.toLongOrNull()
             val q = if (s.queueTracks.isEmpty()) loaded else s.queueTracks
+            val current = s.currentTrack ?: loaded.find { it.id == activeId }
             s.copy(
                 allTracks = loaded,
                 queueTracks = q,
-                currentTrack = s.currentTrack ?: loaded.find { it.id == activeId },
+                folders = folders,
+                artists = artists,
+                albums = albums,
+                currentTrack = current,
                 isLoading = false
             )
         }
@@ -183,7 +207,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleSearch() = _uiState.update {
-        it.copy(searchVisible = !it.searchVisible, searchQuery = if (it.searchVisible) "" else it.searchQuery)
+        val next = !it.searchVisible
+        it.copy(
+            searchVisible = next,
+            searchQuery = if (!next) "" else it.searchQuery
+        )
     }
 
     fun updateSearch(q: String) = _uiState.update { it.copy(searchQuery = q) }
@@ -197,6 +225,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     .setAlbumTitle(t.album).setArtworkUri(t.albumArtUri).build()
             ).build()
         }
+        applyAudioSettings(ctrl, _uiState.value.settings)
         ctrl.setMediaItems(items, idx, 0L)
         ctrl.prepare()
         ctrl.play()
@@ -245,12 +274,32 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 .putBoolean("dark_theme", next.isDarkTheme)
                 .putString("glass_level", next.glassLevel.name)
                 .putString("np_style", next.nowPlayingStyle.name)
-                .putLong("accent_hex", next.accentColorHex)
-                .putBoolean("dynamic_bg", next.dynamicBackground)
                 .putBoolean("swipe_gestures", next.swipeGestures)
                 .putBoolean("show_volume", next.showVolumeSlider)
+                .putBoolean("lossless_priority", next.losslessPriority)
+                .putBoolean("gapless_playback", next.gaplessPlayback)
+                .putBoolean("show_format_badge", next.showFormatBadge)
                 .apply()
+            controller?.let { applyAudioSettings(it, next) }
             state.copy(settings = next)
+        }
+    }
+
+    private fun applyAudioSettings(ctrl: MediaController, settings: AppSettings) {
+        // When prioritizing original lossless quality, disable audio offload DSP processing.
+        val offloadMode = if (settings.losslessPriority) {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        } else {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+        }
+        val offloadPrefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
+            .setAudioOffloadMode(offloadMode)
+            .setIsGaplessSupportRequired(settings.gaplessPlayback)
+            .build()
+        runCatching {
+            ctrl.trackSelectionParameters = ctrl.trackSelectionParameters.buildUpon()
+                .setAudioOffloadPreferences(offloadPrefs)
+                .build()
         }
     }
 
@@ -271,14 +320,31 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+    fun setRepeatMode(mode: Int) {
+        controller?.repeatMode = mode
+    }
 
     private fun extractPalette(track: Track) {
         val uri = track.albumArtUri ?: return
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
-                    val bmp = BitmapFactory.decodeStream(stream) ?: return@use
-                    val p = Palette.from(bmp).generate()
+                val resolver = getApplication<Application>().contentResolver
+                // Bounds-only pass first to avoid allocating huge full-res bitmaps for FLAC covers
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, boundsOpts)
+                }
+                val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+                var sample = 1
+                while (maxDim / sample > 160) sample *= 2
+
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = resolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                } ?: return@launch
+
+                try {
+                    val p = Palette.from(bmp).maximumColorCount(12).generate()
                     val topColor = averageStripColor(bmp, 0, (bmp.height * 0.1f).toInt().coerceAtLeast(1))
                     val bottomStart = (bmp.height * 0.90f).toInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0))
                     val bottomColor = averageStripColor(bmp, bottomStart, (bmp.height - bottomStart).coerceAtLeast(1))
@@ -286,14 +352,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     _uiState.update {
                         it.copy(
                             ambientColors = AmbientColors(
-                                primary = Color(p.getDominantColor(0xFF0A4D68.toInt())),
-                                secondary = Color(p.getVibrantColor(0xFF05BFDB.toInt())),
-                                tertiary = Color(p.getDarkMutedColor(0xFF1B1A55.toInt())),
+                                primary = Color(p.getDominantColor(0xFF1C1C1E.toInt())),
+                                secondary = Color(p.getVibrantColor(0xFF2C2C2E.toInt())),
+                                tertiary = Color(p.getDarkMutedColor(0xFF141416.toInt())),
                                 artworkTop = Color(topColor),
                                 artworkBottom = Color(bottomColor)
                             )
                         )
                     }
+                } finally {
+                    bmp.recycle()
                 }
             }
         }
@@ -302,8 +370,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private fun averageStripColor(bmp: Bitmap, startY: Int, height: Int): Int {
         val endY = (startY + height).coerceAtMost(bmp.height)
         var r = 0L; var g = 0L; var b = 0L; var count = 0L
-        val stepX = (bmp.width / 24).coerceAtLeast(1)
-        val stepY = ((endY - startY) / 8).coerceAtLeast(1)
+        val stepX = (bmp.width / 16).coerceAtLeast(1)
+        val stepY = ((endY - startY) / 6).coerceAtLeast(1)
         var y = startY
         while (y < endY) {
             var x = 0
@@ -317,18 +385,19 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             }
             y += stepY
         }
-        if (count == 0L) return 0xFF121826.toInt()
+        if (count == 0L) return 0xFF111114.toInt()
         return android.graphics.Color.rgb((r / count).toInt(), (g / count).toInt(), (b / count).toInt())
     }
 
     private fun loadSettings() = AppSettings(
         isDarkTheme = prefs.getBoolean("dark_theme", true),
-        glassLevel = runCatching { GlassLevel.valueOf(prefs.getString("glass_level", GlassLevel.STANDARD.name)!!) }.getOrDefault(GlassLevel.STANDARD),
+        glassLevel = runCatching { GlassLevel.valueOf(prefs.getString("glass_level", GlassLevel.FROSTED.name)!!) }.getOrDefault(GlassLevel.FROSTED),
         nowPlayingStyle = runCatching { NowPlayingStyle.valueOf(prefs.getString("np_style", NowPlayingStyle.NEW.name)!!) }.getOrDefault(NowPlayingStyle.NEW),
-        accentColorHex = prefs.getLong("accent_hex", ACCENT_MONOCHROME),
-        dynamicBackground = prefs.getBoolean("dynamic_bg", false),
-        swipeGestures = prefs.getBoolean("swipe_gestures", false),
-        showVolumeSlider = prefs.getBoolean("show_volume", false)
+        swipeGestures = prefs.getBoolean("swipe_gestures", true),
+        showVolumeSlider = prefs.getBoolean("show_volume", true),
+        losslessPriority = prefs.getBoolean("lossless_priority", true),
+        gaplessPlayback = prefs.getBoolean("gapless_playback", true),
+        showFormatBadge = prefs.getBoolean("show_format_badge", true)
     )
 
     private fun loadFavorites(): Set<Long> =

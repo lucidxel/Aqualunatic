@@ -84,12 +84,12 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
 
     val openNowPlaying: () -> Unit = {
         scope.launch {
-            expandProgress.animateTo(1f, spring(dampingRatio = 0.84f, stiffness = 360f))
+            expandProgress.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 420f))
         }
     }
     val closeNowPlaying: () -> Unit = {
         scope.launch {
-            expandProgress.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 380f))
+            expandProgress.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 440f))
         }
     }
 
@@ -113,7 +113,7 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
     Box(Modifier.fillMaxSize()) {
         LiquidAmbientBackground(
             colors = state.ambientColors,
-            dynamicEnabled = state.settings.dynamicBackground,
+            dynamicEnabled = false,
             modifier = Modifier.hazeSource(hazeState)
         )
 
@@ -136,10 +136,10 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                 isNowPlayingOpen = isNowPlayingVisible,
                 modifier = Modifier.graphicsLayer {
                     val p = expandProgress.value.coerceIn(0f, 1f)
-                    val s = 1f - 0.06f * p
+                    val s = 1f - 0.05f * p
                     scaleX = s
                     scaleY = s
-                    alpha = 1f - 0.35f * p
+                    alpha = 1f - 0.30f * p
                 },
                 onTabSelect = vm::selectTab,
                 onToggleSearch = vm::toggleSearch,
@@ -152,7 +152,7 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                     }
                 },
                 onMiniPlayerDragEnd = { velY ->
-                    if (velY < -650f || expandProgress.value > 0.16f) openNowPlaying() else closeNowPlaying()
+                    if (velY < -420f || expandProgress.value > 0.14f) openNowPlaying() else closeNowPlaying()
                 },
                 onPlayPauseClick = vm::togglePlayPause,
                 onNextClick = vm::next,
@@ -177,7 +177,9 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                     onSeek = vm::seekTo,
                     onToggleShuffle = vm::toggleShuffle,
                     onCycleRepeat = vm::cycleRepeat,
-                    onToggleFavorite = vm::toggleFavorite
+                    onSetRepeatMode = vm::setRepeatMode,
+                    onToggleFavorite = vm::toggleFavorite,
+                    onAddToPlaylist = vm::addTracksToPlaylist
                 )
             }
         }
