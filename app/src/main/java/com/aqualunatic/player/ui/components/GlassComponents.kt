@@ -1,10 +1,8 @@
 package com.aqualunatic.player.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,14 +20,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.aqualunatic.player.ui.AmbientColors
 import com.aqualunatic.player.ui.AppSettings
-import com.aqualunatic.player.ui.GlassLevel
+import com.aqualunatic.player.ui.GlassIntensity
+import com.aqualunatic.player.ui.GlassStyleMode
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -37,8 +34,6 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.hazeGlass
-
-const val ACCENT_MONOCHROME = -1L
 
 data class AqualunaticColors(
     val isDark: Boolean,
@@ -94,7 +89,7 @@ fun Modifier.bounceClick(scaleOnPress: Float = 1.04f, onClick: () -> Unit): Modi
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) scaleOnPress else 1f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
         label = "bounce"
     )
     this
@@ -122,22 +117,31 @@ fun LiquidGlassSurface(
     modifier: Modifier = Modifier,
     shape: RoundedCornerShape = RoundedCornerShape(30.dp),
     showBorder: Boolean = true,
-    forceClear: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val theme = LocalAquaColors.current
     val settings = LocalAppSettings.current
-    val level = if (forceClear) GlassLevel.TRANSPARENT else settings.glassLevel
+    val mode = settings.glassMode
+    val intensity = settings.glassIntensity
 
-    val surfaceModifier = if (level == GlassLevel.FROSTED) {
-        val blurBg = if (theme.isDark) Color(0xFF14161D).copy(alpha = 0.45f) else Color(0xFFF6F7FB).copy(alpha = 0.55f)
-        val blurTint = if (theme.isDark) Color(0xFF1C1E26).copy(alpha = 0.52f) else Color.White.copy(alpha = 0.62f)
-        val fallbackTint = if (theme.isDark) Color(0xFF181A22).copy(alpha = 0.86f) else Color(0xFFF5F6FA).copy(alpha = 0.90f)
-        val blurStyle = remember(theme.isDark, blurBg, blurTint, fallbackTint) {
+    val surfaceModifier = if (mode == GlassStyleMode.BLUR) {
+        val radius = if (intensity == GlassIntensity.HIGH) 16.dp else 7.dp
+        val blurBg = if (theme.isDark) {
+            Color(0xFF161619).copy(alpha = if (intensity == GlassIntensity.HIGH) 0.44f else 0.52f)
+        } else {
+            Color(0xFFF6F7FB).copy(alpha = if (intensity == GlassIntensity.HIGH) 0.50f else 0.62f)
+        }
+        val blurTint = if (theme.isDark) {
+            Color(0xFF1F1F24).copy(alpha = if (intensity == GlassIntensity.HIGH) 0.42f else 0.34f)
+        } else {
+            Color.White.copy(alpha = if (intensity == GlassIntensity.HIGH) 0.52f else 0.42f)
+        }
+        val fallbackTint = if (theme.isDark) Color(0xFF181A20).copy(alpha = 0.88f) else Color(0xFFF5F6FA).copy(alpha = 0.92f)
+        val blurStyle = remember(theme.isDark, radius, blurBg, blurTint, fallbackTint) {
             HazeBlurStyle {
                 blurEnabled(true)
-                blurRadius(18.dp)
-                noiseFactor(0.03f)
+                blurRadius(radius)
+                noiseFactor(0.02f)
                 backgroundColor(blurBg)
                 colorEffects(listOf(HazeColorEffect.tint(blurTint)))
                 fallbackColorEffect(HazeColorEffect.tint(fallbackTint))
@@ -145,27 +149,26 @@ fun LiquidGlassSurface(
         }
         Modifier.hazeBlur(input = HazeInput.Sources(hazeState), style = blurStyle)
     } else {
+        val isHighClear = intensity == GlassIntensity.HIGH
         val tintColor = when {
-            theme.isDark && level == GlassLevel.TRANSPARENT -> Color(0xFF0A0C12).copy(alpha = 0.28f)
-            theme.isDark -> Color(0xFF101218).copy(alpha = 0.34f)
-            level == GlassLevel.TRANSPARENT -> Color.White.copy(alpha = 0.46f)
-            else -> Color.White.copy(alpha = 0.56f)
+            theme.isDark && isHighClear -> Color(0xFF0A0C12).copy(alpha = 0.24f)
+            theme.isDark -> Color(0xFF14161C).copy(alpha = 0.52f)
+            isHighClear -> Color.White.copy(alpha = 0.38f)
+            else -> Color.White.copy(alpha = 0.68f)
         }
-
         val bgColor = when {
-            theme.isDark && level == GlassLevel.STANDARD -> Color(0xFF090B10).copy(alpha = 0.16f)
-            !theme.isDark && level == GlassLevel.STANDARD -> Color.White.copy(alpha = 0.22f)
+            theme.isDark && !isHighClear -> Color(0xFF0C0E14).copy(alpha = 0.22f)
+            !theme.isDark && !isHighClear -> Color.White.copy(alpha = 0.28f)
             else -> Color.Transparent
         }
-
-        val baseStyle = if (level == GlassLevel.TRANSPARENT) GlassStyle.clear else GlassStyle.regular
+        val baseStyle = if (isHighClear) GlassStyle.clear else GlassStyle.regular
         val specular = when {
-            level == GlassLevel.TRANSPARENT && theme.isDark -> 0.58f
-            level == GlassLevel.TRANSPARENT -> 0.80f
-            theme.isDark -> 0.42f
-            else -> 0.60f
+            isHighClear && theme.isDark -> 0.62f
+            isHighClear -> 0.82f
+            theme.isDark -> 0.38f
+            else -> 0.56f
         }
-        val glassStyle = remember(shape, tintColor, bgColor, theme.isDark, level, specular) {
+        val glassStyle = remember(shape, tintColor, bgColor, theme.isDark, intensity, specular) {
             baseStyle.then {
                 shape(shape)
                 tint(tintColor)
