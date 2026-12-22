@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -42,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
@@ -85,28 +87,26 @@ fun NowPlayingScreen(
     var showTrackInfo by remember { mutableStateOf(false) }
     var showPlaylistDialog by remember { mutableStateOf(false) }
 
-    val bgColor = if (theme.isDark) Color(0xFF0A0A0C) else Color(0xFFF7F7FA)
-    val fgPrimary = theme.textPrimary
-    val fgSecondary = theme.textSecondary
-    val circleBtnBg = if (theme.isDark) Color.White.copy(0.12f) else Color.Black.copy(0.07f)
+    val topColor by animateColorAsState(state.ambientColors.artworkTop, tween(650), label = "topColor")
+    val bottomColor by animateColorAsState(state.ambientColors.artworkBottom, tween(650), label = "bottomColor")
+    val lowerEndColor = lerp(bottomColor, Color(0xFF07070A), 0.28f)
+
+    val isBright = bottomColor.luminance() > 0.56f
+    val fgPrimary = if (isBright) Color(0xFF101218) else Color.White
+    val fgSecondary = if (isBright) Color(0xFF101218).copy(0.68f) else Color.White.copy(0.72f)
+    val circleBtnBg = if (isBright) Color.Black.copy(0.10f) else Color.White.copy(0.16f)
     val isFav = track.id in state.favoriteIds
     val isClassic = state.settings.nowPlayingStyle == NowPlayingStyle.CLASSIC
 
     val artworkPlayScale by animateFloatAsState(
-        targetValue = if (state.isPlaying) 1f else 0.86f,
+        targetValue = if (state.isPlaying) 1f else 0.87f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
         label = "artworkPlayScale"
     )
     val artworkShadow by animateDpAsState(
-        targetValue = if (state.isPlaying) 28.dp else 10.dp,
+        targetValue = if (state.isPlaying) 30.dp else 12.dp,
         animationSpec = spring(dampingRatio = 0.80f, stiffness = 260f),
         label = "artworkShadow"
-    )
-
-    val subtleArtBottom by animateColorAsState(
-        targetValue = bgColor,
-        animationSpec = tween(300),
-        label = "artBottom"
     )
 
     Box(
@@ -114,13 +114,16 @@ fun NowPlayingScreen(
             .fillMaxSize()
             .graphicsLayer {
                 val p = expandProgress.value.coerceIn(0f, 1f)
-                translationY = (1f - p) * screenHeightPx
-                val s = 0.92f + 0.08f * p
-                scaleX = s
-                scaleY = s
-                alpha = (p * 3.5f).coerceIn(0f, 1f)
+                translationY = (1f - p) * screenHeightPx * 0.85f
+                alpha = (p * 3.2f).coerceIn(0f, 1f)
             }
-            .background(bgColor)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to topColor,
+                    0.52f to bottomColor,
+                    1.0f to lowerEndColor
+                )
+            )
             .pointerInput(screenHeightPx) {
                 val velocityTracker = VelocityTracker()
                 detectVerticalDragGestures(
@@ -152,28 +155,31 @@ fun NowPlayingScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .padding(top = 10.dp, bottom = 20.dp)
-                        .width(42.dp)
+                        .padding(top = 12.dp, bottom = 26.dp)
+                        .width(44.dp)
                         .height(5.dp)
                         .clip(CircleShape)
-                        .background(fgPrimary.copy(0.28f))
+                        .background(fgPrimary.copy(0.32f))
                         .bounceClick(1.08f, onCollapse)
                 )
 
+                val p = expandProgress.value.coerceIn(0f, 1f)
+                val morphCorner = lerp(120.dp, 22.dp, p)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
                         .graphicsLayer {
-                            val p = expandProgress.value.coerceIn(0f, 1f)
-                            val dragScale = 0.88f + 0.12f * p
+                            val dragScale = 0.24f + 0.76f * p
                             val s = artworkPlayScale * dragScale
                             scaleX = s
                             scaleY = s
+                            translationY = (1f - p) * screenHeightPx * 0.36f
+                            translationX = -(1f - p) * 140f
                         }
-                        .shadow(artworkShadow, RoundedCornerShape(16.dp))
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(theme.cardFallback)
+                        .shadow(artworkShadow, RoundedCornerShape(morphCorner))
+                        .clip(RoundedCornerShape(morphCorner))
+                        .background(Color.Black.copy(0.2f))
                         .pointerInput(track.id, state.settings.swipeGestures) {
                             if (!state.settings.swipeGestures) return@pointerInput
                             detectHorizontalDragGestures(
@@ -191,7 +197,7 @@ fun NowPlayingScreen(
                     AsyncImage(model = track.albumArtUri, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
 
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(34.dp))
 
                 ControlsBlock(
                     track = track,
@@ -206,7 +212,8 @@ fun NowPlayingScreen(
                     fgPrimary = fgPrimary,
                     fgSecondary = fgSecondary,
                     circleBtnBg = circleBtnBg,
-                    accent = theme.accent,
+                    accent = fgPrimary,
+                    isBright = isBright,
                     onToggleFavorite = { onToggleFavorite(track.id) },
                     onOpenMenu = { showTrackMenu = true },
                     onSeek = onSeek,
@@ -216,7 +223,7 @@ fun NowPlayingScreen(
                     onToggleShuffle = onToggleShuffle,
                     onCycleRepeat = onCycleRepeat,
                     onCollapse = onCollapse,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).padding(bottom = 12.dp)
                 )
             }
         } else {
@@ -229,7 +236,7 @@ fun NowPlayingScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1.12f)
+                        .weight(1.06f)
                         .pointerInput(track.id, state.settings.swipeGestures) {
                             if (!state.settings.swipeGestures) return@pointerInput
                             detectHorizontalDragGestures(
@@ -242,15 +249,19 @@ fun NowPlayingScreen(
                             )
                         }
                 ) {
+                    val p = expandProgress.value.coerceIn(0f, 1f)
+                    val morphCorner = lerp(180.dp, 0.dp, p)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                val p = expandProgress.value.coerceIn(0f, 1f)
-                                val s = (0.94f + 0.06f * p) * (if (state.isPlaying) 1.0f else 0.97f)
+                                val s = (0.28f + 0.72f * p) * (if (state.isPlaying) 1.0f else 0.97f)
                                 scaleX = s
                                 scaleY = s
-                            },
+                                translationY = (1f - p) * screenHeightPx * 0.42f
+                                translationX = -(1f - p) * 140f
+                            }
+                            .clip(RoundedCornerShape(morphCorner)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Rounded.MusicNote, null, tint = fgSecondary, modifier = Modifier.size(88.dp))
@@ -261,8 +272,8 @@ fun NowPlayingScreen(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .statusBarsPadding()
-                            .padding(top = 10.dp)
-                            .width(42.dp)
+                            .padding(top = 12.dp)
+                            .width(44.dp)
                             .height(5.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(0.55f))
@@ -273,10 +284,12 @@ fun NowPlayingScreen(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .height(92.dp)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, subtleArtBottom)))
+                            .height(120.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, bottomColor)))
                     )
                 }
+
+                Spacer(Modifier.height(10.dp))
 
                 ControlsBlock(
                     track = track,
@@ -291,7 +304,8 @@ fun NowPlayingScreen(
                     fgPrimary = fgPrimary,
                     fgSecondary = fgSecondary,
                     circleBtnBg = circleBtnBg,
-                    accent = theme.accent,
+                    accent = fgPrimary,
+                    isBright = isBright,
                     onToggleFavorite = { onToggleFavorite(track.id) },
                     onOpenMenu = { showTrackMenu = true },
                     onSeek = onSeek,
@@ -302,8 +316,9 @@ fun NowPlayingScreen(
                     onCycleRepeat = onCycleRepeat,
                     onCollapse = onCollapse,
                     modifier = Modifier
-                        .weight(0.92f)
+                        .weight(0.96f)
                         .padding(horizontal = 24.dp)
+                        .padding(bottom = 14.dp)
                 )
             }
         }
@@ -545,6 +560,7 @@ private fun ControlsBlock(
     fgSecondary: Color,
     circleBtnBg: Color,
     accent: Color,
+    isBright: Boolean,
     onToggleFavorite: () -> Unit,
     onOpenMenu: () -> Unit,
     onSeek: (Long) -> Unit,
@@ -572,28 +588,28 @@ private fun ControlsBlock(
                 Text(track.artist, fontSize = 16.sp, color = fgSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    modifier = Modifier.size(34.dp).clip(CircleShape).background(circleBtnBg).bounceClick(1.10f, onToggleFavorite),
+                    modifier = Modifier.size(38.dp).clip(CircleShape).background(circleBtnBg).bounceClick(1.10f, onToggleFavorite),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                         null,
                         tint = if (isFav) accent else fgPrimary,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
                 Box(
-                    modifier = Modifier.size(34.dp).clip(CircleShape).background(circleBtnBg).bounceClick(1.10f, onOpenMenu),
+                    modifier = Modifier.size(38.dp).clip(CircleShape).background(circleBtnBg).bounceClick(1.10f, onOpenMenu),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.MoreHoriz, null, tint = fgPrimary, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Rounded.MoreHoriz, null, tint = fgPrimary, modifier = Modifier.size(21.dp))
                 }
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (showFormatBadge) {
                 val badgeText = buildString {
                     append(track.formatLabel)
@@ -603,10 +619,10 @@ private fun ControlsBlock(
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (theme.isDark) Color.White.copy(0.08f) else Color.Black.copy(0.06f))
-                        .border(0.8.dp, if (theme.isDark) Color.White.copy(0.14f) else Color.Black.copy(0.10f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isBright) Color.Black.copy(0.08f) else Color.White.copy(0.12f))
+                        .border(0.8.dp, if (isBright) Color.Black.copy(0.10f) else Color.White.copy(0.16f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -626,18 +642,18 @@ private fun ControlsBlock(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(64.dp).clip(CircleShape).bounceClick(1.12f, onPrevious), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.FastRewind, null, tint = fgPrimary, modifier = Modifier.size(44.dp))
+            Box(Modifier.size(68.dp).clip(CircleShape).bounceClick(1.12f, onPrevious), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.FastRewind, null, tint = fgPrimary, modifier = Modifier.size(48.dp))
             }
-            Box(Modifier.size(74.dp).clip(CircleShape).bounceClick(1.15f, onPlayPause), contentAlignment = Alignment.Center) {
-                Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = fgPrimary, modifier = Modifier.size(56.dp))
+            Box(Modifier.size(82.dp).clip(CircleShape).bounceClick(1.15f, onPlayPause), contentAlignment = Alignment.Center) {
+                Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = fgPrimary, modifier = Modifier.size(60.dp))
             }
-            Box(Modifier.size(64.dp).clip(CircleShape).bounceClick(1.12f, onNext), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.FastForward, null, tint = fgPrimary, modifier = Modifier.size(44.dp))
+            Box(Modifier.size(68.dp).clip(CircleShape).bounceClick(1.12f, onNext), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.FastForward, null, tint = fgPrimary, modifier = Modifier.size(48.dp))
             }
         }
 

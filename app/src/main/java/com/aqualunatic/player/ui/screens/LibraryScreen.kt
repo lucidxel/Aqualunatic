@@ -676,49 +676,43 @@ private fun SettingsPage(
             SettingsSectionHeader("ОФОРМЛЕНИЕ")
             GlassCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(24.dp)
             ) {
                 Column(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        Text("Тема", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = theme.textPrimary)
-                        Spacer(Modifier.height(10.dp))
-                        AppleSegmentedRow(
-                            options = listOf(true to "Тёмная", false to "Светлая"),
-                            selected = settings.isDarkTheme,
-                            onSelect = { dark -> onUpdateSettings { it.copy(isDarkTheme = dark) } }
-                        )
-                    }
-                    HorizontalDivider(Modifier.padding(start = 16.dp), color = dividerColor)
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        Text("Поверхности", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = theme.textPrimary)
-                        Spacer(Modifier.height(10.dp))
-                        AppleSegmentedRow(
-                            options = listOf(
-                                GlassLevel.FROSTED to "Матовый",
-                                GlassLevel.STANDARD to "Стандартный",
-                                GlassLevel.TRANSPARENT to "Прозрачный"
-                            ),
-                            selected = settings.glassLevel,
-                            onSelect = { level -> onUpdateSettings { it.copy(glassLevel = level) } }
-                        )
-                    }
-                    HorizontalDivider(Modifier.padding(start = 16.dp), color = dividerColor)
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        Text("Экран Now Playing", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = theme.textPrimary)
-                        Spacer(Modifier.height(10.dp))
-                        AppleSegmentedRow(
-                            options = NowPlayingStyle.entries.map { it to it.label },
-                            selected = settings.nowPlayingStyle,
-                            onSelect = { style -> onUpdateSettings { it.copy(nowPlayingStyle = style) } }
-                        )
-                    }
+                    AppleMenuRow(
+                        icon = Icons.Rounded.Contrast,
+                        title = "Тема",
+                        options = listOf(true to "Тёмная", false to "Светлая"),
+                        selected = settings.isDarkTheme,
+                        onSelect = { dark -> onUpdateSettings { it.copy(isDarkTheme = dark) } }
+                    )
+                    HorizontalDivider(Modifier.padding(start = 52.dp), color = dividerColor)
+                    AppleMenuRow(
+                        icon = Icons.Rounded.BlurOn,
+                        title = "Поверхности",
+                        options = listOf(
+                            GlassLevel.FROSTED to "Матовый",
+                            GlassLevel.STANDARD to "Стандартный",
+                            GlassLevel.TRANSPARENT to "Прозрачный"
+                        ),
+                        selected = settings.glassLevel,
+                        onSelect = { level -> onUpdateSettings { it.copy(glassLevel = level) } }
+                    )
+                    HorizontalDivider(Modifier.padding(start = 52.dp), color = dividerColor)
+                    AppleMenuRow(
+                        icon = Icons.Rounded.Album,
+                        title = "Экран Now Playing",
+                        options = NowPlayingStyle.entries.map { it to it.label },
+                        selected = settings.nowPlayingStyle,
+                        onSelect = { style -> onUpdateSettings { it.copy(nowPlayingStyle = style) } }
+                    )
                 }
             }
 
             SettingsSectionHeader("ЗВУК И КАЧЕСТВО")
             GlassCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(24.dp)
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     SettingsToggleRow(
@@ -750,7 +744,7 @@ private fun SettingsPage(
             SettingsSectionHeader("УПРАВЛЕНИЕ")
             GlassCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(24.dp)
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     SettingsToggleRow(
@@ -774,7 +768,7 @@ private fun SettingsPage(
             SettingsSectionHeader("О ПРИЛОЖЕНИИ")
             GlassCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(24.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -806,39 +800,66 @@ private fun SettingsSectionHeader(text: String) {
 }
 
 @Composable
-private fun <T> AppleSegmentedRow(
+private fun <T> AppleMenuRow(
+    icon: ImageVector,
+    title: String,
     options: List<Pair<T, String>>,
     selected: T,
     onSelect: (T) -> Unit
 ) {
     val theme = LocalAquaColors.current
-    val trackBg = if (theme.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(trackBg)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        options.forEach { (value, label) ->
-            val isSelected = value == selected
-            val bg = if (isSelected) (if (theme.isDark) Color(0xFF3A3A3C) else Color.White) else Color.Transparent
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = options.find { it.first == selected }?.second.orEmpty()
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .bounceClick(1.02f) { expanded = true }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(bg)
-                    .bounceClick(1.04f) { onSelect(value) }
-                    .padding(vertical = 8.dp),
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (theme.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.07f)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = label,
-                    fontSize = 12.sp,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isSelected) theme.textPrimary else theme.textSecondary,
-                    maxLines = 1
+                Icon(icon, null, tint = theme.textPrimary, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = theme.textPrimary, modifier = Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(selectedLabel, fontSize = 14.sp, color = theme.textSecondary)
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Rounded.UnfoldMore, null, tint = theme.textSecondary, modifier = Modifier.size(18.dp))
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = if (theme.isDark) Color(0xFF2C2C2E) else Color.White,
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            options.forEach { (value, label) ->
+                val isSelected = value == selected
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            label,
+                            color = theme.textPrimary,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    },
+                    trailingIcon = if (isSelected) {
+                        { Icon(Icons.Rounded.Check, null, tint = theme.textPrimary, modifier = Modifier.size(18.dp)) }
+                    } else null,
+                    onClick = {
+                        onSelect(value)
+                        expanded = false
+                    }
                 )
             }
         }

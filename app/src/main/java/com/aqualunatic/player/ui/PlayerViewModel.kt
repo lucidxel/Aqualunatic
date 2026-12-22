@@ -49,7 +49,7 @@ data class AppSettings(
     val glassLevel: GlassLevel = GlassLevel.FROSTED,
     val nowPlayingStyle: NowPlayingStyle = NowPlayingStyle.NEW,
     val swipeGestures: Boolean = true,
-    val showVolumeSlider: Boolean = true,
+    val showVolumeSlider: Boolean = false,
     val losslessPriority: Boolean = true,
     val gaplessPlayback: Boolean = true,
     val showFormatBadge: Boolean = true
@@ -114,14 +114,20 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { future?.get() }.getOrNull()?.let { ctrl ->
                 controller = ctrl
                 applyAudioSettings(ctrl, _uiState.value.settings)
-                // Sync current service state immediately in case playback is already active
+                val savedShuffle = prefs.getBoolean("shuffle_enabled", false)
+                val savedRepeat = prefs.getInt("repeat_mode", Player.REPEAT_MODE_OFF)
+                if (!ctrl.isPlaying && ctrl.currentMediaItem == null) {
+                    ctrl.shuffleModeEnabled = savedShuffle
+                    ctrl.repeatMode = savedRepeat
+                }
                 val activeId = ctrl.currentMediaItem?.mediaId?.toLongOrNull()
+                    ?: prefs.getLong("last_track_id", -1L).takeIf { it > 0L }
                 val activeTrack = _uiState.value.allTracks.find { it.id == activeId }
                 _uiState.update { s ->
                     s.copy(
                         isPlaying = ctrl.isPlaying,
-                        shuffleEnabled = ctrl.shuffleModeEnabled,
-                        repeatMode = ctrl.repeatMode,
+                        shuffleEnabled = if (ctrl.isPlaying || ctrl.currentMediaItem != null) ctrl.shuffleModeEnabled else savedShuffle,
+                        repeatMode = if (ctrl.isPlaying || ctrl.currentMediaItem != null) ctrl.repeatMode else savedRepeat,
                         currentTrack = s.currentTrack ?: activeTrack
                     )
                 }
@@ -139,6 +145,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                         val id = item?.mediaId?.toLongOrNull()
                         val track = _uiState.value.allTracks.find { it.id == id }
+                        if (track != null) {
+                            prefs.edit().putLong("last_track_id", track.id).apply()
+                        }
                         _uiState.update { it.copy(currentTrack = track) }
                         _progress.value = PlaybackProgress(
                             positionMs = ctrl.currentPosition.coerceAtLeast(0L),
@@ -147,9 +156,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         track?.let(::extractPalette)
                     }
                     override fun onShuffleModeEnabledChanged(enabled: Boolean) {
+                        prefs.edit().putBoolean("shuffle_enabled", enabled).apply()
                         _uiState.update { it.copy(shuffleEnabled = enabled) }
                     }
                     override fun onRepeatModeChanged(mode: Int) {
+                        prefs.edit().putInt("repeat_mode", mode).apply()
                         _uiState.update { it.copy(repeatMode = mode) }
                     }
                 })
@@ -184,8 +195,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
         _uiState.update { s ->
             val activeId = controller?.currentMediaItem?.mediaId?.toLongOrNull()
+                ?: prefs.getLong("last_track_id", -1L).takeIf { it > 0L }
             val q = if (s.queueTracks.isEmpty()) loaded else s.queueTracks
             val current = s.currentTrack ?: loaded.find { it.id == activeId }
+            current?.let(::extractPalette)
             s.copy(
                 allTracks = loaded,
                 queueTracks = q,
@@ -229,6 +242,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         ctrl.setMediaItems(items, idx, 0L)
         ctrl.prepare()
         ctrl.play()
+        prefs.edit().putLong("last_track_id", track.id).apply()
         _uiState.update { it.copy(queueTracks = list, queueTitle = title, currentTrack = track) }
         _progress.value = PlaybackProgress(0L, track.durationMs)
         extractPalette(track)
@@ -394,7 +408,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         glassLevel = runCatching { GlassLevel.valueOf(prefs.getString("glass_level", GlassLevel.FROSTED.name)!!) }.getOrDefault(GlassLevel.FROSTED),
         nowPlayingStyle = runCatching { NowPlayingStyle.valueOf(prefs.getString("np_style", NowPlayingStyle.NEW.name)!!) }.getOrDefault(NowPlayingStyle.NEW),
         swipeGestures = prefs.getBoolean("swipe_gestures", true),
-        showVolumeSlider = prefs.getBoolean("show_volume", true),
+        showVolumeSlider = prefs.getBoolean("show_volume", false),
         losslessPriority = prefs.getBoolean("lossless_priority", true),
         gaplessPlayback = prefs.getBoolean("gapless_playback", true),
         showFormatBadge = prefs.getBoolean("show_format_badge", true)
