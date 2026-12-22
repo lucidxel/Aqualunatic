@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 
 enum class GlassLevel(val label: String) {
     TRANSPARENT("Прозрачный"),
@@ -41,14 +42,24 @@ enum class NowPlayingStyle(val label: String) {
 }
 
 enum class AppTab {
-    QUEUE, PLAYLISTS, ARTISTS, ALBUMS, EXPLORER, SETTINGS
+    HOME, QUEUE, LIBRARY, SEARCH
 }
+
+enum class LibrarySubPage {
+    NONE, PLAYLISTS, ARTISTS, ALBUMS, SONGS, EXPLORER, SETTINGS
+}
+
+data class PinnedItem(
+    val type: String, // "ALBUM" or "FOLDER"
+    val key: String,
+    val title: String
+)
 
 data class AppSettings(
     val isDarkTheme: Boolean = true,
-    val glassLevel: GlassLevel = GlassLevel.FROSTED,
+    val glassLevel: GlassLevel = GlassLevel.TRANSPARENT,
     val nowPlayingStyle: NowPlayingStyle = NowPlayingStyle.NEW,
-    val swipeGestures: Boolean = true,
+    val swipeGestures: Boolean = false,
     val showVolumeSlider: Boolean = false,
     val losslessPriority: Boolean = true,
     val gaplessPlayback: Boolean = true,
@@ -74,11 +85,14 @@ data class PlayerUiState(
     val queueTitle: String = "Очередь",
     val playlists: List<Playlist> = emptyList(),
     val favoriteIds: Set<Long> = emptySet(),
+    val recentTrackIds: List<Long> = emptyList(),
+    val pinnedItems: List<PinnedItem> = emptyList(),
+    val homeGradientSeed: Int = Random.nextInt(),
     val folders: List<FolderInfo> = emptyList(),
     val artists: Map<String, List<Track>> = emptyMap(),
     val albums: Map<String, List<Track>> = emptyMap(),
-    val activeTab: AppTab = AppTab.QUEUE,
-    val searchVisible: Boolean = false,
+    val activeTab: AppTab = AppTab.HOME,
+    val activeSubPage: LibrarySubPage = LibrarySubPage.NONE,
     val searchQuery: String = "",
     val currentTrack: Track? = null,
     val isPlaying: Boolean = false,
@@ -96,7 +110,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         PlayerUiState(
             settings = loadSettings(),
             favoriteIds = loadFavorites(),
-            playlists = loadPlaylists()
+            playlists = loadPlaylists(),
+            recentTrackIds = loadRecentIds(),
+            pinnedItems = loadPinnedItems(),
+            homeGradientSeed = Random.nextInt()
         )
     )
     val uiState = _uiState.asStateFlow()
@@ -147,6 +164,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         val track = _uiState.value.allTracks.find { it.id == id }
                         if (track != null) {
                             prefs.edit().putLong("last_track_id", track.id).apply()
+                            recordRecent(track.id)
                         }
                         _uiState.update { it.copy(currentTrack = track) }
                         _progress.value = PlaybackProgress(
@@ -214,17 +232,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun selectTab(tab: AppTab) = _uiState.update {
         it.copy(
             activeTab = tab,
-            searchVisible = if (tab != AppTab.QUEUE) false else it.searchVisible,
-            searchQuery = if (tab != AppTab.QUEUE) "" else it.searchQuery
+            activeSubPage = LibrarySubPage.NONE
         )
     }
 
-    fun toggleSearch() = _uiState.update {
-        val next = !it.searchVisible
-        it.copy(
-            searchVisible = next,
-            searchQuery = if (!next) "" else it.searchQuery
-        )
+    fun openSubPage(page: LibrarySubPage) = _uiState.update {
+        it.copy(activeSubPage = page)
     }
 
     fun updateSearch(q: String) = _uiState.update { it.copy(searchQuery = q) }
@@ -243,9 +256,53 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         ctrl.prepare()
         ctrl.play()
         prefs.edit().putLong("last_track_id", track.id).apply()
+        recordRecent(track.id)
         _uiState.update { it.copy(queueTracks = list, queueTitle = title, currentTrack = track) }
         _progress.value = PlaybackProgress(0L, track.durationMs)
         extractPalette(track)
+    }
+
+    fun playShuffleMix(title: String = "Случайный микс", source: List<Track> = _uiState.value.allTracks) {
+        if (source.isEmpty()) return
+        val shuffled = source.shuffled()
+        playFromList(shuffled.first(), shuffled, title)
+    }
+
+    private fun recordRecent(trackId: Long) {
+        _uiState.update { s ->
+            val updated = (listOf(trackId) + s.recentTrackIds.filterNot { it == trackId }).take(25)
+            prefs.edit().putString("recent_ids", updated.joinToString(",")).apply()
+            s.copy(recentTrackIds = updated)
+        }
+    }
+
+    fun togglePinAlbum(albumName: String) {
+        togglePinItem(PinnedItem(type = "ALBUM", key = albumName, title = albumName))
+    }
+
+    fun togglePinFolder(folder: FolderInfo) {
+        togglePinItem(PinnedItem(type = "FOLDER", key = folder.path, title = folder.name))
+    }
+
+    fun removePinnedItem(item: PinnedItem) {
+        _uiState.update { s ->
+            val updated = s.pinnedItems.filterNot { it.type == item.type && it.key == item.key }
+            savePinnedItems(updated)
+            s.copy(pinnedItems = updated)
+        }
+    }
+
+    private fun togglePinItem(item: PinnedItem) {
+        _uiState.update { s ->
+            val exists = s.pinnedItems.any { it.type == item.type && it.key == item.key }
+            val updated = if (exists) {
+                s.pinnedItems.filterNot { it.type == item.type && it.key == item.key }
+            } else {
+                s.pinnedItems + item
+            }
+            savePinnedItems(updated)
+            s.copy(pinnedItems = updated)
+        }
     }
 
     fun toggleFavorite(trackId: Long) {
@@ -300,7 +357,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun applyAudioSettings(ctrl: MediaController, settings: AppSettings) {
-        // When prioritizing original lossless quality, disable audio offload DSP processing.
         val offloadMode = if (settings.losslessPriority) {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
         } else {
@@ -343,7 +399,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val resolver = getApplication<Application>().contentResolver
-                // Bounds-only pass first to avoid allocating huge full-res bitmaps for FLAC covers
                 val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 resolver.openInputStream(uri)?.use { stream ->
                     BitmapFactory.decodeStream(stream, null, boundsOpts)
@@ -405,9 +460,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadSettings() = AppSettings(
         isDarkTheme = prefs.getBoolean("dark_theme", true),
-        glassLevel = runCatching { GlassLevel.valueOf(prefs.getString("glass_level", GlassLevel.FROSTED.name)!!) }.getOrDefault(GlassLevel.FROSTED),
-        nowPlayingStyle = runCatching { NowPlayingStyle.valueOf(prefs.getString("np_style", NowPlayingStyle.NEW.name)!!) }.getOrDefault(NowPlayingStyle.NEW),
-        swipeGestures = prefs.getBoolean("swipe_gestures", true),
+        glassLevel = runCatching {
+            GlassLevel.valueOf(prefs.getString("glass_level", GlassLevel.TRANSPARENT.name)!!)
+        }.getOrDefault(GlassLevel.TRANSPARENT),
+        nowPlayingStyle = runCatching {
+            NowPlayingStyle.valueOf(prefs.getString("np_style", NowPlayingStyle.NEW.name)!!)
+        }.getOrDefault(NowPlayingStyle.NEW),
+        swipeGestures = prefs.getBoolean("swipe_gestures", false),
         showVolumeSlider = prefs.getBoolean("show_volume", false),
         losslessPriority = prefs.getBoolean("lossless_priority", true),
         gaplessPlayback = prefs.getBoolean("gapless_playback", true),
@@ -416,6 +475,28 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadFavorites(): Set<Long> =
         prefs.getStringSet("favorites", emptySet())?.mapNotNull { it.toLongOrNull() }?.toSet() ?: emptySet()
+
+    private fun loadRecentIds(): List<Long> =
+        prefs.getString("recent_ids", "")
+            ?.split(",")
+            ?.mapNotNull { it.toLongOrNull() }
+            ?: emptyList()
+
+    private fun loadPinnedItems(): List<PinnedItem> {
+        val raw = prefs.getString("pinned_v1", "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.lines().mapNotNull { line ->
+            val parts = line.split("\t")
+            if (parts.size < 3) null else PinnedItem(parts[0], parts[1], parts[2])
+        }
+    }
+
+    private fun savePinnedItems(items: List<PinnedItem>) {
+        val serialized = items.joinToString(System.lineSeparator()) { item ->
+            "${item.type}\t${item.key.replace("\t", " ")}\t${item.title.replace("\t", " ")}"
+        }
+        prefs.edit().putString("pinned_v1", serialized).apply()
+    }
 
     private fun loadPlaylists(): List<Playlist> {
         val raw = prefs.getString("playlists_v1", "") ?: ""
