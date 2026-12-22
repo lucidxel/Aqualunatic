@@ -86,16 +86,16 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
 
     val expandProgress = remember { Animatable(0f) }
     val miniArtAnchor = remember { ArtAnchor() }
-    val isNowPlayingVisible by remember { derivedStateOf { expandProgress.value > 0.01f } }
+    val isNowPlayingVisible by remember { derivedStateOf { expandProgress.value > 0.005f } }
 
-    val iosSpring = remember { spring<Float>(dampingRatio = 0.88f, stiffness = 360f) }
+    val iosSpring = remember { spring<Float>(dampingRatio = 0.84f, stiffness = 480f) }
 
     val openNowPlaying: (Float) -> Unit = { velY ->
         scope.launch {
             expandProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = iosSpring,
-                initialVelocity = (-velY / screenHeightPx).coerceIn(-6f, 6f)
+                initialVelocity = (-velY / screenHeightPx).coerceIn(-10f, 10f)
             )
         }
     }
@@ -104,7 +104,7 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
             expandProgress.animateTo(
                 targetValue = 0f,
                 animationSpec = iosSpring,
-                initialVelocity = (-velY / screenHeightPx).coerceIn(-6f, 6f)
+                initialVelocity = (-velY / screenHeightPx).coerceIn(-10f, 10f)
             )
         }
     }
@@ -179,7 +179,7 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                     }
                 },
                 onMiniPlayerDragEnd = { velY ->
-                    val shouldOpen = velY < -360f || (velY <= 360f && expandProgress.value > 0.18f)
+                    val shouldOpen = velY < -240f || (velY <= 240f && expandProgress.value > 0.14f)
                     if (shouldOpen) openNowPlaying(velY) else closeNowPlaying(velY)
                 },
                 onPlayPauseClick = vm::togglePlayPause,
@@ -189,20 +189,21 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
                 onTogglePinAlbum = vm::togglePinAlbum,
                 onTogglePinFolder = vm::togglePinFolder,
                 onRemovePinned = vm::removePinnedItem,
+                onCreatePlaylist = vm::createEmptyPlaylist,
                 onAddFolderToPlaylist = vm::addTracksToPlaylist,
                 onDeletePlaylist = vm::deletePlaylist,
                 onRefreshLibrary = vm::loadLibrary,
                 onUpdateSettings = vm::updateSettings
             )
 
-            if (state.currentTrack != null) {
+            // Only composed when visible -> zero invisible touch interception when collapsed!
+            if (state.currentTrack != null && isNowPlayingVisible) {
                 NowPlayingScreen(
                     state = state,
                     progressFlow = vm.progress,
                     expandProgress = expandProgress,
                     screenHeightPx = screenHeightPx,
                     miniArtAnchor = miniArtAnchor,
-                    isInteractive = isNowPlayingVisible,
                     onCollapse = closeNowPlaying,
                     onExpand = openNowPlaying,
                     onPlayPause = vm::togglePlayPause,
