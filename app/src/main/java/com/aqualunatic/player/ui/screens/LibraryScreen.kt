@@ -1,4 +1,3 @@
-```kotlin
 package com.aqualunatic.player.ui.screens
 
 import androidx.activity.compose.BackHandler
@@ -2271,4 +2270,3 @@ private fun SettingsToggleRow(icon: ImageVector, title: String, subtitle: String
         )
     }
 }
-```
