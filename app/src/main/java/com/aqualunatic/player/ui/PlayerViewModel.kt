@@ -31,6 +31,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
+private const val PIN_SEPARATOR = '\t'
+private const val PLAYLIST_SEPARATOR = '|'
+
 enum class GlassStyleMode(val label: String) {
     BLUR("Матовый (Blur)"),
     LIQUID_GLASS("Liquid Glass")
@@ -520,14 +523,19 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val raw = prefs.getString("pinned_v1", "") ?: ""
         if (raw.isBlank()) return emptyList()
         return raw.lines().mapNotNull { line ->
-            val parts = line.split("\t")
+            val parts = line.split(PIN_SEPARATOR)
             if (parts.size < 3) null else PinnedItem(parts[0], parts[1], parts[2])
         }
     }
 
     private fun savePinnedItems(items: List<PinnedItem>) {
+        val sep = PIN_SEPARATOR.toString()
         val serialized = items.joinToString(System.lineSeparator()) { item ->
-            "${item.type}\t${item.key.replace("\t", " ")}\t${item.title.replace("\t", " ")}"
+            listOf(
+                item.type,
+                item.key.replace(PIN_SEPARATOR, ' '),
+                item.title.replace(PIN_SEPARATOR, ' ')
+            ).joinToString(sep)
         }
         prefs.edit().putString("pinned_v1", serialized).apply()
     }
@@ -536,7 +544,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val raw = prefs.getString("playlists_v1", "") ?: ""
         if (raw.isBlank()) return emptyList()
         return raw.lines().mapNotNull { line ->
-            val parts = line.split("|")
+            val parts = line.split(PLAYLIST_SEPARATOR)
             if (parts.size < 3) null else Playlist(
                 id = parts[0],
                 name = parts[1],
@@ -546,8 +554,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun savePlaylists(list: List<Playlist>) {
+        val sep = PLAYLIST_SEPARATOR.toString()
         val serialized = list.joinToString(System.lineSeparator()) { p ->
-            "${p.id}|${p.name.replace("\vert{}", " ")}\vert{}${p.trackIds.joinToString(",")}"
+            listOf(
+                p.id,
+                p.name.replace(PLAYLIST_SEPARATOR, ' '),
+                p.trackIds.joinToString(",")
+            ).joinToString(sep)
         }
         prefs.edit().putString("playlists_v1", serialized).apply()
     }
