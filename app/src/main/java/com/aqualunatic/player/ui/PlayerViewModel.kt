@@ -34,14 +34,19 @@ import kotlin.random.Random
 private const val PIN_SEPARATOR = '\t'
 private const val PLAYLIST_SEPARATOR = '|'
 
+enum class UiStyle(val label: String) {
+    APPLE("Apple Music"),
+    M3_EXPRESSIVE("Material 3 Expressive")
+}
+
 enum class GlassStyleMode(val label: String) {
     BLUR("Матовый (Blur)"),
     LIQUID_GLASS("Liquid Glass")
 }
 
 enum class GlassIntensity(val label: String) {
-    LOW("Лёгкий / Плотный"),
-    HIGH("Сильный / Прозрачный")
+    LOW("Лёгкий"),
+    HIGH("Сильный")
 }
 
 enum class NowPlayingStyle(val label: String) {
@@ -64,9 +69,10 @@ data class PinnedItem(
 )
 
 data class AppSettings(
+    val uiStyle: UiStyle = UiStyle.APPLE,
     val isDarkTheme: Boolean = true,
     val glassMode: GlassStyleMode = GlassStyleMode.BLUR,
-    val glassIntensity: GlassIntensity = GlassIntensity.LOW,
+    val glassIntensity: GlassIntensity = GlassIntensity.HIGH,
     val nowPlayingStyle: NowPlayingStyle = NowPlayingStyle.NEW,
     val swipeGestures: Boolean = false,
     val showVolumeSlider: Boolean = false,
@@ -291,12 +297,25 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun isAlbumPinned(albumName: String): Boolean =
+        _uiState.value.pinnedItems.any { it.type == "ALBUM" && it.key == albumName }
+
+    fun isFolderPinned(folderPath: String): Boolean =
+        _uiState.value.pinnedItems.any { it.type == "FOLDER" && it.key == folderPath }
+
+    fun isPlaylistPinned(playlistId: String): Boolean =
+        _uiState.value.pinnedItems.any { it.type == "PLAYLIST" && it.key == playlistId }
+
     fun togglePinAlbum(albumName: String) {
         togglePinItem(PinnedItem(type = "ALBUM", key = albumName, title = albumName))
     }
 
     fun togglePinFolder(folder: FolderInfo) {
         togglePinItem(PinnedItem(type = "FOLDER", key = folder.path, title = folder.name))
+    }
+
+    fun togglePinPlaylist(playlist: Playlist) {
+        togglePinItem(PinnedItem(type = "PLAYLIST", key = playlist.id, title = playlist.name))
     }
 
     fun removePinnedItem(item: PinnedItem) {
@@ -365,8 +384,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun deletePlaylist(playlistId: String) {
         _uiState.update { state ->
             val updated = state.playlists.filterNot { it.id == playlistId }
+            val updatedPins = state.pinnedItems.filterNot { it.type == "PLAYLIST" && it.key == playlistId }
             savePlaylists(updated)
-            state.copy(playlists = updated)
+            savePinnedItems(updatedPins)
+            state.copy(playlists = updated, pinnedItems = updatedPins)
         }
     }
 
@@ -374,6 +395,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.update { state ->
             val next = transform(state.settings)
             prefs.edit()
+                .putString("ui_style", next.uiStyle.name)
                 .putBoolean("dark_theme", next.isDarkTheme)
                 .putString("glass_mode", next.glassMode.name)
                 .putString("glass_intensity", next.glassIntensity.name)
@@ -493,13 +515,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadSettings() = AppSettings(
+        uiStyle = runCatching {
+            UiStyle.valueOf(prefs.getString("ui_style", UiStyle.APPLE.name)!!)
+        }.getOrDefault(UiStyle.APPLE),
         isDarkTheme = prefs.getBoolean("dark_theme", true),
         glassMode = runCatching {
             GlassStyleMode.valueOf(prefs.getString("glass_mode", GlassStyleMode.BLUR.name)!!)
         }.getOrDefault(GlassStyleMode.BLUR),
         glassIntensity = runCatching {
-            GlassIntensity.valueOf(prefs.getString("glass_intensity", GlassIntensity.LOW.name)!!)
-        }.getOrDefault(GlassIntensity.LOW),
+            GlassIntensity.valueOf(prefs.getString("glass_intensity", GlassIntensity.HIGH.name)!!)
+        }.getOrDefault(GlassIntensity.HIGH),
         nowPlayingStyle = runCatching {
             NowPlayingStyle.valueOf(prefs.getString("np_style", NowPlayingStyle.NEW.name)!!)
         }.getOrDefault(NowPlayingStyle.NEW),
