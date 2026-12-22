@@ -6,13 +6,15 @@ import android.media.AudioManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -30,7 +32,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -40,6 +45,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -73,7 +79,6 @@ fun NowPlayingScreen(
     expandProgress: Animatable<Float, AnimationVector1D>,
     screenHeightPx: Float,
     miniArtAnchor: ArtAnchor,
-    isInteractive: Boolean,
     onCollapse: (Float) -> Unit,
     onExpand: (Float) -> Unit,
     onPlayPause: () -> Unit,
@@ -98,62 +103,58 @@ fun NowPlayingScreen(
     var showTrackInfo by remember { mutableStateOf(false) }
     var showPlaylistDialog by remember { mutableStateOf(false) }
 
-    val topColor by animateColorAsState(state.ambientColors.artworkTop, tween(600), label = "topColor")
-    val bottomColor by animateColorAsState(state.ambientColors.artworkBottom, tween(600), label = "bottomColor")
+    val topColor by animateColorAsState(state.ambientColors.artworkTop, tween(550), label = "topColor")
+    val bottomColor by animateColorAsState(state.ambientColors.artworkBottom, tween(550), label = "bottomColor")
     val lowerEndColor = lerp(bottomColor, Color(0xFF07070A), 0.28f)
 
     val isBright = bottomColor.luminance() > 0.56f
     val fgPrimary = if (isBright) Color(0xFF101218) else Color.White
-    val fgSecondary = if (isBright) Color(0xFF101218).copy(0.68f) else Color.White.copy(0.72f)
-    val circleBtnBg = if (isBright) Color.Black.copy(0.10f) else Color.White.copy(0.16f)
+    val fgSecondary = if (isBright) Color(0xFF101218).copy(0.68f) else Color.White.copy(0.70f)
+    val circleBtnBg = if (isBright) Color.Black.copy(0.10f) else Color.White.copy(0.18f)
     val isFav = track.id in state.favoriteIds
     val isClassic = state.settings.nowPlayingStyle == NowPlayingStyle.CLASSIC
 
     val artworkPlayScale = animateFloatAsState(
         targetValue = if (state.isPlaying) 1f else 0.88f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 300f),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f),
         label = "artworkPlayScale"
     )
 
     val miniCornerPx = remember(density) { with(density) { 10.dp.toPx() } }
-    val classicCornerPx = remember(density) { with(density) { 22.dp.toPx() } }
+    val classicCornerPx = remember(density) { with(density) { 20.dp.toPx() } }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(
-                if (isInteractive) {
-                    Modifier.pointerInput(screenHeightPx) {
-                        val velocityTracker = VelocityTracker()
-                        detectVerticalDragGestures(
-                            onDragStart = { velocityTracker.resetTracking() },
-                            onDragEnd = {
-                                val velY = velocityTracker.calculateVelocity().y
-                                val shouldClose = velY > 360f || (velY >= -360f && expandProgress.value < 0.80f)
-                                if (shouldClose) onCollapse(velY) else onExpand(velY)
-                            },
-                            onDragCancel = { onExpand(0f) },
-                            onVerticalDrag = { change, amount ->
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                change.consume()
-                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                    val delta = amount / screenHeightPx.coerceAtLeast(1f)
-                                    expandProgress.snapTo((expandProgress.value - delta).coerceIn(0f, 1f))
-                                }
-                            }
-                        )
+            .pointerInput(screenHeightPx) {
+                val velocityTracker = VelocityTracker()
+                detectVerticalDragGestures(
+                    onDragStart = { velocityTracker.resetTracking() },
+                    onDragEnd = {
+                        val velY = velocityTracker.calculateVelocity().y
+                        val shouldClose = velY > 240f || (velY >= -240f && expandProgress.value < 0.84f)
+                        if (shouldClose) onCollapse(velY) else onExpand(velY)
+                    },
+                    onDragCancel = { onExpand(0f) },
+                    onVerticalDrag = { change, amount ->
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        change.consume()
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            val delta = amount / screenHeightPx.coerceAtLeast(1f)
+                            expandProgress.snapTo((expandProgress.value - delta).coerceIn(0f, 1f))
+                        }
                     }
-                } else Modifier
-            )
+                )
+            }
     ) {
-        // Backdrop layer (GPU-only alpha + subtle rise)
+        // Backdrop layer
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     val p = expandProgress.value.coerceIn(0f, 1f)
-                    alpha = (p * 1.45f).coerceIn(0f, 1f)
-                    translationY = (1f - p) * screenHeightPx * 0.14f
+                    alpha = (p * 1.6f).coerceIn(0f, 1f)
+                    translationY = (1f - p) * screenHeightPx * 0.12f
                 }
                 .background(
                     Brush.verticalGradient(
@@ -173,22 +174,20 @@ fun NowPlayingScreen(
                     .padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Drag handle
                 Box(
                     modifier = Modifier
-                        .padding(top = 12.dp, bottom = 26.dp)
+                        .padding(top = 12.dp, bottom = 22.dp)
                         .graphicsLayer {
                             val p = expandProgress.value.coerceIn(0f, 1f)
-                            alpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                            alpha = ((p - 0.3f) / 0.7f).coerceIn(0f, 1f)
                         }
-                        .width(42.dp)
+                        .width(40.dp)
                         .height(5.dp)
                         .clip(CircleShape)
                         .background(fgPrimary.copy(0.35f))
                         .bounceClick(1.08f) { onCollapse(0f) }
                 )
 
-                // Static layout slot records target bounds for flying artwork
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -218,18 +217,16 @@ fun NowPlayingScreen(
                                     val corner = (startCorner + (classicCornerPx - startCorner) * p).coerceAtLeast(0f)
                                     shape = RoundedCornerShape(corner)
                                     clip = true
-                                    shadowElevation = with(density) { (26f * p).dp.toPx() }
-                                    alpha = if (p > 0.001f) 1f else 0f
+                                    shadowElevation = with(density) { (24f * p).dp.toPx() }
                                 } else {
                                     translationY = (1f - p) * screenHeightPx * 0.4f
                                     shape = RoundedCornerShape(classicCornerPx)
                                     clip = true
-                                    alpha = p
                                 }
                             }
                             .background(Color.Black.copy(0.22f))
                             .then(
-                                if (isInteractive && state.settings.swipeGestures) {
+                                if (state.settings.swipeGestures) {
                                     Modifier.pointerInput(track.id) {
                                         detectHorizontalDragGestures(
                                             onDragEnd = {
@@ -254,7 +251,7 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(34.dp))
+                Spacer(Modifier.weight(1f))
 
                 ControlsBlock(
                     track = track,
@@ -281,12 +278,11 @@ fun NowPlayingScreen(
                     onCycleRepeat = onCycleRepeat,
                     onCollapse = { onCollapse(0f) },
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(bottom = 12.dp)
+                        .padding(bottom = 14.dp)
                         .graphicsLayer {
                             val p = expandProgress.value.coerceIn(0f, 1f)
-                            alpha = ((p - 0.25f) / 0.75f).coerceIn(0f, 1f)
-                            translationY = (1f - p) * 110f
+                            alpha = ((p - 0.22f) / 0.78f).coerceIn(0f, 1f)
+                            translationY = (1f - p) * 90f
                         }
                 )
             }
@@ -297,13 +293,13 @@ fun NowPlayingScreen(
                     .navigationBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Static layout slot for full-bleed NEW artwork
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1.06f)
+                        .weight(1f)
                         .onGloballyPositioned { targetArtAnchor.rect = it.boundsInRoot() }
                 ) {
+                    // Inner transformed layer holds BOTH artwork AND bottom gradient fade!
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -326,14 +322,12 @@ fun NowPlayingScreen(
                                     val corner = (startCorner * (1f - p)).coerceAtLeast(0f)
                                     shape = RoundedCornerShape(corner)
                                     clip = true
-                                    alpha = if (p > 0.001f) 1f else 0f
                                 } else {
                                     translationY = (1f - p) * screenHeightPx * 0.4f
-                                    alpha = p
                                 }
                             }
                             .then(
-                                if (isInteractive && state.settings.swipeGestures) {
+                                if (state.settings.swipeGestures) {
                                     Modifier.pointerInput(track.id) {
                                         detectHorizontalDragGestures(
                                             onDragEnd = {
@@ -355,20 +349,19 @@ fun NowPlayingScreen(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
+                        // Gradient lives INSIDE the artwork box so it moves 1-to-1 with the cover
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(130.dp)
+                                .graphicsLayer {
+                                    val p = expandProgress.value.coerceIn(0f, 1f)
+                                    alpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                                }
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, bottomColor)))
+                        )
                     }
-
-                    // Bottom gradient blend over artwork
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(128.dp)
-                            .graphicsLayer {
-                                val p = expandProgress.value.coerceIn(0f, 1f)
-                                alpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
-                            }
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, bottomColor)))
-                    )
 
                     // Top drag handle
                     Box(
@@ -378,17 +371,15 @@ fun NowPlayingScreen(
                             .padding(top = 12.dp)
                             .graphicsLayer {
                                 val p = expandProgress.value.coerceIn(0f, 1f)
-                                alpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                                alpha = ((p - 0.3f) / 0.7f).coerceIn(0f, 1f)
                             }
-                            .width(42.dp)
+                            .width(40.dp)
                             .height(5.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(0.55f))
                             .bounceClick(1.08f) { onCollapse(0f) }
                     )
                 }
-
-                Spacer(Modifier.height(10.dp))
 
                 ControlsBlock(
                     track = track,
@@ -415,13 +406,12 @@ fun NowPlayingScreen(
                     onCycleRepeat = onCycleRepeat,
                     onCollapse = { onCollapse(0f) },
                     modifier = Modifier
-                        .weight(0.96f)
                         .padding(horizontal = 24.dp)
-                        .padding(bottom = 14.dp)
+                        .padding(top = 6.dp, bottom = 14.dp)
                         .graphicsLayer {
                             val p = expandProgress.value.coerceIn(0f, 1f)
-                            alpha = ((p - 0.25f) / 0.75f).coerceIn(0f, 1f)
-                            translationY = (1f - p) * 110f
+                            alpha = ((p - 0.22f) / 0.78f).coerceIn(0f, 1f)
+                            translationY = (1f - p) * 90f
                         }
                 )
             }
@@ -514,12 +504,7 @@ fun NowPlayingScreen(
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = label,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (active) theme.onAccent else theme.textPrimary
-                            )
+                            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (active) theme.onAccent else theme.textPrimary)
                         }
                     }
                 }
@@ -681,85 +666,80 @@ private fun ControlsBlock(
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.SpaceEvenly
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Title + Artist + Favorite/More buttons (tighter, Apple-style)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(track.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = fgPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(2.dp))
-                Text(track.artist, fontSize = 16.sp, color = fgSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    track.title,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = fgPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    letterSpacing = (-0.3).sp
+                )
+                Text(
+                    track.artist,
+                    fontSize = 16.sp,
+                    color = fgSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             Spacer(Modifier.width(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    modifier = Modifier.size(38.dp).clip(CircleShape).background(circleBtnBg).bounceClick(1.10f, onToggleFavorite),
+                    modifier = Modifier.size(34.dp).clip(CircleShape).background(circleBtnBg).bounceClick(1.10f, onToggleFavorite),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                         null,
                         tint = if (isFav) accent else fgPrimary,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 Box(
-                    modifier = Modifier.size(38.dp).clip(CircleShape).background(circleBtnBg).bounceClick(1.10f, onOpenMenu),
+                    modifier = Modifier.size(34.dp).clip(CircleShape).background(circleBtnBg).bounceClick(1.10f, onOpenMenu),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.MoreHoriz, null, tint = fgPrimary, modifier = Modifier.size(21.dp))
+                    Icon(Icons.Rounded.MoreHoriz, null, tint = fgPrimary, modifier = Modifier.size(19.dp))
                 }
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (showFormatBadge) {
-                val badgeText = buildString {
-                    append(track.formatLabel)
-                    if (track.isLossless) append(" • Lossless")
-                    else if (track.bitrateKbps > 0) append(" • ${track.bitrateKbps} kbps")
-                }
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .clip(CircleShape)
-                        .background(if (isBright) Color.Black.copy(0.08f) else Color.White.copy(0.12f))
-                        .border(0.8.dp, if (isBright) Color.Black.copy(0.10f) else Color.White.copy(0.16f), CircleShape)
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (track.isLossless) {
-                        Icon(Icons.Rounded.GraphicEq, null, tint = fgPrimary, modifier = Modifier.size(12.dp))
-                    }
-                    Text(badgeText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fgPrimary, letterSpacing = 0.2.sp)
-                }
-            }
-            ProgressSliderSection(
-                progressFlow = progressFlow,
-                fallbackDurationMs = fallbackDurationMs,
-                fgPrimary = fgPrimary,
-                fgSecondary = fgSecondary,
-                onSeek = onSeek
-            )
-        }
+        // Sleek Apple Music progress bar with compact format/Hi-Res badge underneath between timestamps
+        AppleProgressSection(
+            track = track,
+            showFormatBadge = showFormatBadge,
+            progressFlow = progressFlow,
+            fallbackDurationMs = fallbackDurationMs,
+            fgPrimary = fgPrimary,
+            fgSecondary = fgSecondary,
+            isBright = isBright,
+            onSeek = onSeek
+        )
 
+        // Larger, bolder, tighter transport controls matching Apple Music screenshot
         Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(68.dp).clip(CircleShape).bounceClick(1.12f, onPrevious), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.FastRewind, null, tint = fgPrimary, modifier = Modifier.size(48.dp))
+            Box(Modifier.size(66.dp).clip(CircleShape).bounceClick(1.12f, onPrevious), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.FastRewind, null, tint = fgPrimary, modifier = Modifier.size(56.dp))
             }
-            Box(Modifier.size(82.dp).clip(CircleShape).bounceClick(1.15f, onPlayPause), contentAlignment = Alignment.Center) {
-                Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = fgPrimary, modifier = Modifier.size(60.dp))
+            Box(Modifier.size(76.dp).clip(CircleShape).bounceClick(1.14f, onPlayPause), contentAlignment = Alignment.Center) {
+                Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = fgPrimary, modifier = Modifier.size(68.dp))
             }
-            Box(Modifier.size(68.dp).clip(CircleShape).bounceClick(1.12f, onNext), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.FastForward, null, tint = fgPrimary, modifier = Modifier.size(48.dp))
+            Box(Modifier.size(66.dp).clip(CircleShape).bounceClick(1.12f, onNext), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.FastForward, null, tint = fgPrimary, modifier = Modifier.size(56.dp))
             }
         }
 
@@ -767,25 +747,152 @@ private fun ControlsBlock(
             VolumeSliderRow(fgPrimary = fgPrimary, fgSecondary = fgSecondary)
         }
 
+        // Bottom row (compact)
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onToggleShuffle) {
-                Icon(Icons.Rounded.Shuffle, null, tint = if (shuffleEnabled) accent else fgSecondary, modifier = Modifier.size(22.dp))
+            IconButton(onClick = onToggleShuffle, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.Rounded.Shuffle, null, tint = if (shuffleEnabled) accent else fgSecondary, modifier = Modifier.size(21.dp))
             }
-            IconButton(onClick = onCycleRepeat) {
+            IconButton(onClick = onCycleRepeat, modifier = Modifier.size(38.dp)) {
                 Icon(
                     if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                     null,
                     tint = if (repeatMode != Player.REPEAT_MODE_OFF) accent else fgSecondary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
-            IconButton(onClick = onCollapse) {
-                Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = fgSecondary, modifier = Modifier.size(22.dp))
+            IconButton(onClick = onCollapse, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = fgSecondary, modifier = Modifier.size(21.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun HiResWaveLogo(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round)
+        val p1 = Path().apply {
+            moveTo(0f, h * 0.65f)
+            cubicTo(w * 0.25f, h * 0.05f, w * 0.55f, h * 0.95f, w, h * 0.35f)
+        }
+        val p2 = Path().apply {
+            moveTo(0f, h * 0.38f)
+            cubicTo(w * 0.35f, h * 0.95f, w * 0.65f, h * 0.05f, w, h * 0.62f)
+        }
+        drawPath(p1, color, style = stroke)
+        drawPath(p2, color.copy(alpha = 0.72f), style = stroke)
+    }
+}
+
+@Composable
+private fun AppleProgressSection(
+    track: Track,
+    showFormatBadge: Boolean,
+    progressFlow: StateFlow<PlaybackProgress>,
+    fallbackDurationMs: Long,
+    fgPrimary: Color,
+    fgSecondary: Color,
+    isBright: Boolean,
+    onSeek: (Long) -> Unit
+) {
+    val prog by progressFlow.collectAsStateWithLifecycle()
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var trackWidthPx by remember { mutableFloatStateOf(1f) }
+
+    val dur = prog.durationMs.coerceAtLeast(fallbackDurationMs).coerceAtLeast(1L)
+    val fraction = if (dragging) dragFraction else (prog.positionMs.toFloat() / dur).coerceIn(0f, 1f)
+    val currentMs = (fraction * dur).toLong()
+    val remainingMs = (dur - currentMs).coerceAtLeast(0L)
+
+    val barHeight by animateDpAsState(if (dragging) 9.dp else 5.dp, spring(stiffness = 450f), label = "barH")
+    val activeColor = fgPrimary.copy(alpha = if (dragging) 0.98f else 0.78f)
+    val inactiveColor = fgPrimary.copy(alpha = 0.22f)
+
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp)
+                .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(dur) {
+                    detectTapGestures { offset ->
+                        val f = (offset.x / trackWidthPx).coerceIn(0f, 1f)
+                        onSeek((f * dur).toLong())
+                    }
+                }
+                .pointerInput(dur) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            dragging = true
+                            dragFraction = (offset.x / trackWidthPx).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            onSeek((dragFraction * dur).toLong())
+                        },
+                        onDragCancel = { dragging = false },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            dragFraction = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
+                        }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(barHeight)
+                    .clip(CircleShape)
+                    .background(inactiveColor)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                        .clip(CircleShape)
+                        .background(activeColor)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(formatDuration(currentMs), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = fgSecondary)
+
+            if (showFormatBadge) {
+                val isHighQuality = track.isLossless || track.bitrateKbps >= 300
+                val label = when {
+                    track.isLossless -> "Lossless"
+                    track.bitrateKbps > 0 -> "${track.formatLabel} ${track.bitrateKbps}"
+                    else -> track.formatLabel
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (isBright) Color.Black.copy(0.08f) else Color.White.copy(0.14f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isHighQuality) {
+                        HiResWaveLogo(color = fgPrimary, modifier = Modifier.size(width = 13.dp, height = 9.dp))
+                    }
+                    Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = fgPrimary, letterSpacing = 0.1.sp)
+                }
+            }
+
+            Text("-${formatDuration(remainingMs)}", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = fgSecondary)
         }
     }
 }
@@ -813,40 +920,5 @@ private fun VolumeSliderRow(fgPrimary: Color, fgSecondary: Color) {
             )
         )
         Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = fgSecondary, modifier = Modifier.size(18.dp))
-    }
-}
-
-@Composable
-private fun ProgressSliderSection(
-    progressFlow: StateFlow<PlaybackProgress>,
-    fallbackDurationMs: Long,
-    fgPrimary: Color,
-    fgSecondary: Color,
-    onSeek: (Long) -> Unit
-) {
-    val prog by progressFlow.collectAsStateWithLifecycle()
-    var draggingSlider by remember { mutableStateOf(false) }
-    var sliderPos by remember { mutableFloatStateOf(0f) }
-
-    val dur = prog.durationMs.coerceAtLeast(fallbackDurationMs).coerceAtLeast(1L).toFloat()
-    val value = if (draggingSlider) sliderPos else prog.positionMs.toFloat().coerceIn(0f, dur)
-    val remaining = (dur.toLong() - value.toLong()).coerceAtLeast(0L)
-
-    Column {
-        Slider(
-            value = value,
-            onValueChange = { draggingSlider = true; sliderPos = it },
-            onValueChangeFinished = { draggingSlider = false; onSeek(sliderPos.toLong()) },
-            valueRange = 0f..dur,
-            colors = SliderDefaults.colors(
-                thumbColor = fgPrimary,
-                activeTrackColor = fgPrimary,
-                inactiveTrackColor = fgPrimary.copy(0.24f)
-            )
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(formatDuration(value.toLong()), fontSize = 12.sp, color = fgSecondary)
-            Text("-${formatDuration(remaining)}", fontSize = 12.sp, color = fgSecondary)
-        }
     }
 }
