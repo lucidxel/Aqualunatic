@@ -1,4 +1,3 @@
-```kotlin
 package com.aqualunatic.player.ui
 
 import android.app.Application
@@ -587,4 +586,3 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         super.onCleared()
     }
 }
-```
