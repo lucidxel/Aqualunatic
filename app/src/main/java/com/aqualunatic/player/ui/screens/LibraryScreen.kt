@@ -4,7 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -39,6 +39,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -51,6 +53,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,10 +63,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.aqualunatic.player.model.FolderInfo
+import com.aqualunatic.player.model.Playlist
 import com.aqualunatic.player.model.Track
 import com.aqualunatic.player.ui.AppSettings
 import com.aqualunatic.player.ui.AppTab
-import com.aqualunatic.player.ui.GlassLevel
+import com.aqualunatic.player.ui.GlassIntensity
+import com.aqualunatic.player.ui.GlassStyleMode
 import com.aqualunatic.player.ui.LibrarySubPage
 import com.aqualunatic.player.ui.NowPlayingStyle
 import com.aqualunatic.player.ui.PinnedItem
@@ -75,12 +80,14 @@ import com.aqualunatic.player.ui.components.bounceClick
 import com.aqualunatic.player.ui.components.formatDuration
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
 private val AppleRed = Color(0xFFFA2D48)
+private val AppleNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
 @Composable
 fun LibraryScreen(
@@ -105,15 +112,16 @@ fun LibraryScreen(
     onTogglePinAlbum: (String) -> Unit,
     onTogglePinFolder: (FolderInfo) -> Unit,
     onRemovePinned: (PinnedItem) -> Unit,
+    onCreatePlaylist: (String) -> Unit,
     onAddFolderToPlaylist: (String, List<Track>) -> Unit,
     onDeletePlaylist: (String) -> Unit,
     onRefreshLibrary: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
     val theme = LocalAquaColors.current
-    val scope = rememberCoroutineScope()
     var topMenuExpanded by remember { mutableStateOf(false) }
     var showPinSheet by remember { mutableStateOf(false) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var folderDialogTarget by remember { mutableStateOf<FolderInfo?>(null) }
     var selectedGroupTitle by remember { mutableStateOf<String?>(null) }
     var selectedGroupTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
@@ -121,6 +129,7 @@ fun LibraryScreen(
     val canGoBack = !isNowPlayingOpen && (
         topMenuExpanded ||
             showPinSheet ||
+            showCreatePlaylistDialog ||
             selectedGroupTitle != null ||
             state.activeSubPage != LibrarySubPage.NONE ||
             state.activeTab != AppTab.HOME
@@ -129,13 +138,14 @@ fun LibraryScreen(
         when {
             topMenuExpanded -> topMenuExpanded = false
             showPinSheet -> showPinSheet = false
+            showCreatePlaylistDialog -> showCreatePlaylistDialog = false
             selectedGroupTitle != null -> selectedGroupTitle = null
             state.activeSubPage != LibrarySubPage.NONE -> onOpenSubPage(LibrarySubPage.NONE)
             state.activeTab != AppTab.HOME -> onTabSelect(AppTab.HOME)
         }
     }
 
-    val bottomPadding = if (state.currentTrack != null) 166.dp else 98.dp
+    val bottomPadding = if (state.currentTrack != null) 158.dp else 92.dp
 
     val openGroup: (String, List<Track>) -> Unit = { title, list ->
         selectedGroupTitle = title
@@ -143,17 +153,28 @@ fun LibraryScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Content layer (Haze source)
+        // Apple-style push/pop page transitions
         AnimatedContent(
             targetState = Triple(state.activeTab, state.activeSubPage, selectedGroupTitle),
             transitionSpec = {
                 val depthInitial = if (initialState.third != null) 2 else if (initialState.second != LibrarySubPage.NONE) 1 else 0
                 val depthTarget = if (targetState.third != null) 2 else if (targetState.second != LibrarySubPage.NONE) 1 else 0
-                val forward = depthTarget >= depthInitial
-                val slideSpec = tween<IntOffset>(240, easing = FastOutSlowInEasing)
-                val fadeSpec = tween<Float>(180, easing = FastOutSlowInEasing)
-                (fadeIn(fadeSpec) + slideInHorizontally(slideSpec) { if (forward) it / 14 else -it / 14 }) togetherWith
-                    (fadeOut(fadeSpec) + slideOutHorizontally(slideSpec) { if (forward) -it / 14 else it / 14 })
+                val isTabSwitch = depthInitial == 0 && depthTarget == 0 && initialState.first != targetState.first
+                if (isTabSwitch) {
+                    fadeIn(tween(180, easing = AppleNavEasing)) togetherWith
+                        fadeOut(tween(140, easing = AppleNavEasing))
+                } else {
+                    val forward = depthTarget >= depthInitial
+                    val slideSpec = tween<IntOffset>(280, easing = AppleNavEasing)
+                    val fadeSpec = tween<Float>(220, easing = AppleNavEasing)
+                    if (forward) {
+                        (slideInHorizontally(slideSpec) { it } + fadeIn(tween(140))) togetherWith
+                            (slideOutHorizontally(slideSpec) { -it / 4 } + fadeOut(fadeSpec))
+                    } else {
+                        (slideInHorizontally(slideSpec) { -it / 4 } + fadeIn(fadeSpec)) togetherWith
+                            (slideOutHorizontally(slideSpec) { it } + fadeOut(tween(180)))
+                    }
+                }
             },
             label = "navContent",
             modifier = Modifier
@@ -178,8 +199,10 @@ fun LibraryScreen(
                     when (subPage) {
                         LibrarySubPage.PLAYLISTS -> PlaylistsPage(
                             state = state,
+                            hazeState = hazeState,
                             bottomPadding = bottomPadding,
                             onBack = { onOpenSubPage(LibrarySubPage.NONE) },
+                            onCreateClick = { showCreatePlaylistDialog = true },
                             onOpenGroup = openGroup,
                             onDeletePlaylist = onDeletePlaylist
                         )
@@ -272,7 +295,7 @@ fun LibraryScreen(
             }
         }
 
-        // Top-right dropdown menu (anchored cleanly near top-right circular button)
+        // Top-right dropdown menu
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -317,7 +340,7 @@ fun LibraryScreen(
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             state.currentTrack?.let { current ->
                 var dragX by remember { mutableFloatStateOf(0f) }
@@ -325,10 +348,10 @@ fun LibraryScreen(
 
                 LiquidGlassSurface(
                     hazeState = hazeState,
-                    shape = CircleShape.let { RoundedCornerShape(32.dp) },
+                    shape = RoundedCornerShape(30.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(60.dp)
+                        .height(58.dp)
                         .pointerInput(current.id, state.settings.swipeGestures) {
                             val velocityTracker = VelocityTracker()
                             detectDragGestures(
@@ -353,7 +376,7 @@ fun LibraryScreen(
                                 },
                                 onDrag = { change, amount ->
                                     velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                    if (!verticalActive && abs(amount.y) > 2f && abs(amount.y) > abs(amount.x) * 0.7f && amount.y < 0f) {
+                                    if (!verticalActive && amount.y < -2f && abs(amount.y) > abs(amount.x) * 0.7f) {
                                         verticalActive = true
                                     }
                                     if (verticalActive) {
@@ -371,20 +394,23 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Recorded exact anchor for flying artwork transition
+                        // Record anchor ONLY when collapsed & hide IMMEDIATELY during expansion (no duplicate cover!)
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
-                                .onGloballyPositioned { miniArtAnchor.rect = it.boundsInRoot() }
+                                .size(40.dp)
+                                .onGloballyPositioned { coords ->
+                                    if (expandProgress.value < 0.005f) {
+                                        miniArtAnchor.rect = coords.boundsInRoot()
+                                    }
+                                }
                                 .graphicsLayer {
-                                    val p = expandProgress.value.coerceIn(0f, 1f)
-                                    alpha = (1f - p * 4f).coerceIn(0f, 1f)
+                                    alpha = if (expandProgress.value > 0.001f) 0f else 1f
                                 }
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(theme.cardFallback),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary, modifier = Modifier.size(18.dp))
                             AsyncImage(
                                 model = current.albumArtUri,
                                 contentDescription = current.title,
@@ -393,7 +419,7 @@ fun LibraryScreen(
                             )
                         }
 
-                        Spacer(Modifier.width(11.dp))
+                        Spacer(Modifier.width(10.dp))
 
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -413,7 +439,7 @@ fun LibraryScreen(
                             )
                         }
 
-                        IconButton(onClick = onPlayPauseClick) {
+                        IconButton(onClick = onPlayPauseClick, modifier = Modifier.size(40.dp)) {
                             Icon(
                                 if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 null,
@@ -421,19 +447,18 @@ fun LibraryScreen(
                                 modifier = Modifier.size(26.dp)
                             )
                         }
-                        IconButton(onClick = onNextClick) {
+                        IconButton(onClick = onNextClick, modifier = Modifier.size(40.dp)) {
                             Icon(
                                 Icons.Rounded.FastForward,
                                 null,
                                 tint = theme.textPrimary,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(25.dp)
                             )
                         }
                     }
                 }
             }
 
-            // Single Apple Music-style 4-tab capsule
             AppleTabBar(
                 hazeState = hazeState,
                 activeTab = state.activeTab,
@@ -451,6 +476,21 @@ fun LibraryScreen(
             onDismiss = { showPinSheet = false },
             onToggleAlbum = onTogglePinAlbum,
             onToggleFolder = onTogglePinFolder
+        )
+    }
+
+    if (showCreatePlaylistDialog) {
+        CreatePlaylistDialog(
+            folders = state.folders,
+            onDismiss = { showCreatePlaylistDialog = false },
+            onCreateEmpty = { name ->
+                onCreatePlaylist(name)
+                showCreatePlaylistDialog = false
+            },
+            onCreateFromFolder = { name, folder ->
+                onAddFolderToPlaylist(name, folder.tracks)
+                showCreatePlaylistDialog = false
+            }
         )
     }
 
@@ -503,7 +543,7 @@ private fun AppleTabBar(
     val tabs = remember {
         listOf(
             Triple(AppTab.HOME, "Главная", Icons.Rounded.Home),
-            Triple(AppTab.QUEUE, "Очередь", Icons.Rounded.GraphicEq),
+            Triple(AppTab.QUEUE, "Очередь", Icons.AutoMirrored.Rounded.QueueMusic),
             Triple(AppTab.LIBRARY, "Библиотека", Icons.Rounded.LibraryMusic),
             Triple(AppTab.SEARCH, "Поиск", Icons.Rounded.Search)
         )
@@ -517,39 +557,33 @@ private fun AppleTabBar(
         if (!isDragging) {
             dropletPos.animateTo(
                 activeIdx,
-                spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
             )
         }
     }
 
     LiquidGlassSurface(
         hazeState = hazeState,
-        shape = RoundedCornerShape(34.dp),
+        shape = RoundedCornerShape(32.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(60.dp)
             .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
                 val vt = VelocityTracker()
                 detectHorizontalDragGestures(
-                    onDragStart = {
-                        isDragging = true
-                        vt.resetTracking()
-                    },
+                    onDragStart = { isDragging = true; vt.resetTracking() },
                     onDragEnd = {
                         isDragging = false
                         val vx = vt.calculateVelocity().x
                         val base = dropletPos.value
                         val snapped = when {
-                            vx > 500f -> (base + 0.45f).roundToInt()
-                            vx < -500f -> (base - 0.45f).roundToInt()
+                            vx > 450f -> (base + 0.45f).roundToInt()
+                            vx < -450f -> (base - 0.45f).roundToInt()
                             else -> base.roundToInt()
                         }.coerceIn(0, tabs.lastIndex)
                         scope.launch {
-                            dropletPos.animateTo(
-                                snapped.toFloat(),
-                                spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
-                            )
+                            dropletPos.animateTo(snapped.toFloat(), spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium))
                         }
                         onSelectTab(tabs[snapped].first)
                     },
@@ -564,8 +598,8 @@ private fun AppleTabBar(
                 )
             }
     ) {
-        Box(Modifier.fillMaxSize().padding(5.dp)) {
-            val innerW = (barWidthPx - 10f).coerceAtLeast(1f)
+        Box(Modifier.fillMaxSize().padding(4.dp)) {
+            val innerW = (barWidthPx - 8f).coerceAtLeast(1f)
             val slotW = innerW / tabs.size
             val dropletFill = if (theme.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
             val stretch by animateFloatAsState(if (isDragging) 1.06f else 1f, spring(), label = "tabStretch")
@@ -576,28 +610,28 @@ private fun AppleTabBar(
                     .fillMaxWidth(1f / tabs.size)
                     .offset { IntOffset((dropletPos.value * slotW).roundToInt(), 0) }
                     .graphicsLayer { scaleX = stretch; scaleY = if (isDragging) 1.02f else 1f }
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(26.dp))
                     .background(dropletFill)
             )
 
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEach { (tab, label, icon) ->
                     val selected = tab == activeTab
-                    val tint = if (selected) theme.accent else theme.textPrimary.copy(alpha = 0.68f)
+                    val tint = if (selected) theme.accent else theme.textPrimary.copy(alpha = 0.65f)
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(28.dp))
+                            .clip(RoundedCornerShape(26.dp))
                             .bounceClick(1.06f) { onSelectTab(tab) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.height(2.dp))
+                        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(25.dp))
+                        Spacer(Modifier.height(1.dp))
                         Text(
                             text = label,
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = tint,
                             maxLines = 1
@@ -638,7 +672,7 @@ private fun TopBarHeader(
                 LiquidGlassSurface(
                     hazeState = hazeState,
                     shape = CircleShape,
-                    modifier = Modifier.size(40.dp).bounceClick(1.08f, onExtraAction)
+                    modifier = Modifier.size(38.dp).bounceClick(1.08f, onExtraAction)
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(extraActionIcon, null, tint = theme.textPrimary, modifier = Modifier.size(20.dp))
@@ -648,10 +682,10 @@ private fun TopBarHeader(
             LiquidGlassSurface(
                 hazeState = hazeState,
                 shape = CircleShape,
-                modifier = Modifier.size(40.dp).bounceClick(1.08f, onOpenMenu)
+                modifier = Modifier.size(38.dp).bounceClick(1.08f, onOpenMenu)
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.MoreVert, null, tint = theme.textPrimary, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Rounded.MoreVert, null, tint = theme.textPrimary, modifier = Modifier.size(21.dp))
                 }
             }
         }
@@ -691,27 +725,31 @@ private fun HomeTabPage(
         state.allTracks.map { it.artist }.distinct().take(4).joinToString(", ")
     }
 
-    // Fresh shifting gradients generated from session seed (new every app launch)
+    // Fresh radial-ramp & edgy gradient palettes generated every app launch
     val heroPalettes = remember(state.homeGradientSeed) {
         val rng = Random(state.homeGradientSeed)
         val presets = listOf(
-            listOf(Color(0xFFFFD600), Color(0xFFFF5E00), Color(0xFFE10032)),
-            listOf(Color(0xFF00C6FF), Color(0xFF0072FF), Color(0xFF7B2FF7)),
-            listOf(Color(0xFFFF6B9D), Color(0xFFC850C0), Color(0xFF4158D0)),
-            listOf(Color(0xFF00F260), Color(0xFF0575E6), Color(0xFF3A1C71)),
-            listOf(Color(0xFFFF9A8B), Color(0xFFFF6A88), Color(0xFFFF99AC)),
-            listOf(Color(0xFF43E97B), Color(0xFF38F9D7), Color(0xFF1E88E5)),
-            listOf(Color(0xFFFA709A), Color(0xFFFEE140), Color(0xFFFF512F)),
-            listOf(Color(0xFF8E2DE2), Color(0xFF4A00E0), Color(0xFF00B4DB))
+            listOf(Color(0xFFFFD600), Color(0xFFFF5E00), Color(0xFFD90429)),
+            listOf(Color(0xFF00F5D4), Color(0xFF00BBF9), Color(0xFF7B2CBF)),
+            listOf(Color(0xFFFF4D8D), Color(0xFFC850C0), Color(0xFF3A0CA3)),
+            listOf(Color(0xFF00E676), Color(0xFF00B0FF), Color(0xFF1A237E)),
+            listOf(Color(0xFFFF9A8B), Color(0xFFFF6A88), Color(0xFF8E2DE2)),
+            listOf(Color(0xFFFA709A), Color(0xFFFEE140), Color(0xFFFF3D00)),
+            listOf(Color(0xFF38F9D7), Color(0xFF43E97B), Color(0xFF0F2027)),
+            listOf(Color(0xFF8E2DE2), Color(0xFF4A00E0), Color(0xFF00D2FF))
         ).shuffled(rng)
         presets.take(3)
+    }
+    val heroStyles = remember(state.homeGradientSeed) {
+        val rng = Random(state.homeGradientSeed + 7)
+        List(3) { rng.nextBoolean() } // true = radial ramp (hemispherical), false = edgy mesh
     }
 
     val infinite = rememberInfiniteTransition(label = "heroShimmer")
     val shift by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Reverse),
         label = "gradientShift"
     )
 
@@ -719,9 +757,7 @@ private fun HomeTabPage(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = bottomPadding)
     ) {
-        item {
-            TopBarHeader("Главная", hazeState, onOpenMenu)
-        }
+        item { TopBarHeader("Главная", hazeState, onOpenMenu) }
 
         item {
             Text(
@@ -729,44 +765,44 @@ private fun HomeTabPage(
                 fontSize = 21.sp,
                 fontWeight = FontWeight.Bold,
                 color = theme.textPrimary,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
             )
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item {
-                    HeroGradientCard(
+                    HeroMeshCard(
                         title = "Включай!",
                         eyebrow = "Сделано для вас",
                         subtitle = artistSample.ifBlank { "Случайный микс из медиатеки" },
                         colors = heroPalettes[0],
+                        isRadialRamp = heroStyles[0],
                         shift = shift,
                         onClick = { onPlayShuffleMix("Включай!", state.allTracks) }
                     )
                 }
                 item {
-                    HeroFavoritesCard(
-                        count = favTracks.size,
-                        onClick = { onOpenGroup("Избранное", favTracks) }
-                    )
+                    HeroFavoritesCard(count = favTracks.size) { onOpenGroup("Избранное", favTracks) }
                 }
                 item {
-                    HeroGradientCard(
+                    HeroMeshCard(
                         title = "Поток дня",
                         eyebrow = "Перемешанный микс",
                         subtitle = "${state.allTracks.size} треков • Без повторов",
                         colors = heroPalettes[1],
+                        isRadialRamp = heroStyles[1],
                         shift = 1f - shift,
                         onClick = { onPlayShuffleMix("Поток дня", state.allTracks) }
                     )
                 }
                 item {
-                    HeroGradientCard(
+                    HeroMeshCard(
                         title = "Ночной звук",
                         eyebrow = "Специальный микс",
                         subtitle = if (albumEntries.isNotEmpty()) "${albumEntries.size} альбомов" else "Ваши треки",
                         colors = heroPalettes[2],
+                        isRadialRamp = heroStyles[2],
                         shift = shift,
                         onClick = { onPlayShuffleMix("Ночной звук", state.allTracks) }
                     )
@@ -782,12 +818,9 @@ private fun HomeTabPage(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(recentTracks, key = { "rec_${it.id}" }) { track ->
-                        SquareMediaCard(
-                            title = track.title,
-                            subtitle = track.artist,
-                            artUri = track.albumArtUri,
-                            onClick = { onPlayTrack(track, recentTracks, "Недавно играли") }
-                        )
+                        SquareMediaCard(track.title, track.artist, track.albumArtUri) {
+                            onPlayTrack(track, recentTracks, "Недавно играли")
+                        }
                     }
                 }
             }
@@ -801,12 +834,9 @@ private fun HomeTabPage(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(albumEntries.take(12), key = { "home_alb_${it.key}" }) { (album, tracks) ->
-                        SquareMediaCard(
-                            title = album,
-                            subtitle = tracks.firstOrNull()?.artist.orEmpty(),
-                            artUri = tracks.firstOrNull()?.albumArtUri,
-                            onClick = { onOpenGroup(album, tracks) }
-                        )
+                        SquareMediaCard(album, tracks.firstOrNull()?.artist.orEmpty(), tracks.firstOrNull()?.albumArtUri) {
+                            onOpenGroup(album, tracks)
+                        }
                     }
                 }
             }
@@ -821,14 +851,11 @@ private fun HomeTabPage(
                 ) {
                     items(state.artists.entries.take(12).toList(), key = { "home_art_${it.key}" }) { (artist, tracks) ->
                         Column(
-                            modifier = Modifier.width(104.dp).bounceClick(1.04f) { onOpenGroup(artist, tracks) },
+                            modifier = Modifier.width(102.dp).bounceClick(1.04f) { onOpenGroup(artist, tracks) },
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Box(
-                                modifier = Modifier
-                                    .size(96.dp)
-                                    .clip(CircleShape)
-                                    .background(theme.cardFallback),
+                                modifier = Modifier.size(94.dp).clip(CircleShape).background(theme.cardFallback),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(Icons.Rounded.Person, null, tint = theme.textSecondary, modifier = Modifier.size(34.dp))
@@ -850,46 +877,96 @@ private fun HomeTabPage(
 }
 
 @Composable
-private fun HeroGradientCard(
+private fun HeroMeshCard(
     title: String,
     eyebrow: String,
     subtitle: String,
     colors: List<Color>,
+    isRadialRamp: Boolean,
     shift: Float,
     onClick: () -> Unit
 ) {
-    val brush = Brush.linearGradient(
-        colors = colors,
-        start = Offset(x = -80f + 220f * shift, y = -60f + 160f * shift),
-        end = Offset(x = 580f + 160f * (1f - shift), y = 760f - 140f * shift)
-    )
     Box(
         modifier = Modifier
-            .width(220.dp)
-            .height(278.dp)
+            .width(218.dp)
+            .height(276.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(brush)
+            .background(colors.last())
             .bounceClick(1.03f, onClick)
-            .padding(16.dp)
     ) {
-        Text(
-            "aqualunatic",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(alpha = 0.88f),
-            modifier = Modifier.align(Alignment.TopEnd)
-        )
-        Text(
-            title,
-            fontSize = 30.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = Color.White,
-            letterSpacing = (-0.5).sp,
-            modifier = Modifier.align(Alignment.Center)
-        )
-        Column(modifier = Modifier.align(Alignment.BottomStart)) {
-            Text(eyebrow, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.82f))
-            Text(subtitle, fontSize = 13.sp, color = Color.White.copy(alpha = 0.92f), maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
+        if (isRadialRamp) {
+            // Hemispherical curved radial ramp
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(colors[0], colors[1], colors[2]),
+                            center = Offset(x = 120f + 320f * shift, y = 140f + 220f * (1f - shift)),
+                            radius = 680f
+                        )
+                    )
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(colors[1].copy(alpha = 0.72f), Color.Transparent),
+                            center = Offset(x = 520f - 280f * shift, y = 660f - 240f * shift),
+                            radius = 520f
+                        )
+                    )
+            )
+        } else {
+            // Edgy sharp diagonal mesh
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            0.0f to colors[0],
+                            0.44f + 0.14f * shift to colors[1],
+                            0.48f + 0.14f * shift to colors[2],
+                            1.0f to colors[0].copy(alpha = 0.85f),
+                            start = Offset(0f, 0f),
+                            end = Offset(620f, 780f)
+                        )
+                    )
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.24f), Color.Transparent),
+                            center = Offset(x = 460f * shift + 60f, y = 180f),
+                            radius = 380f
+                        )
+                    )
+            )
+        }
+
+        Box(Modifier.fillMaxSize().padding(16.dp)) {
+            Text(
+                "aqualunatic",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White.copy(alpha = 0.88f),
+                modifier = Modifier.align(Alignment.TopEnd)
+            )
+            Text(
+                title,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White,
+                letterSpacing = (-0.5).sp,
+                modifier = Modifier.align(Alignment.Center)
+            )
+            Column(modifier = Modifier.align(Alignment.BottomStart)) {
+                Text(eyebrow, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.82f))
+                Text(subtitle, fontSize = 13.sp, color = Color.White.copy(alpha = 0.94f), maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
+            }
         }
     }
 }
@@ -899,8 +976,8 @@ private fun HeroFavoritesCard(count: Int, onClick: () -> Unit) {
     val theme = LocalAquaColors.current
     Column(
         modifier = Modifier
-            .width(220.dp)
-            .height(278.dp)
+            .width(218.dp)
+            .height(276.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(if (theme.isDark) Color(0xFF2C2C30) else Color(0xFFE5E5EA))
             .bounceClick(1.03f, onClick)
@@ -915,7 +992,7 @@ private fun HeroFavoritesCard(count: Int, onClick: () -> Unit) {
                 .background(Color(0xFFF5F5F7)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Rounded.Star, null, tint = AppleRed, modifier = Modifier.size(92.dp))
+            Icon(Icons.Rounded.Star, null, tint = AppleRed, modifier = Modifier.size(90.dp))
         }
         Spacer(Modifier.height(12.dp))
         Column {
@@ -932,7 +1009,7 @@ private fun SectionChevronHeader(title: String, onClick: (() -> Unit)?) {
         modifier = Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 12.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(title, fontSize = 21.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary)
@@ -944,23 +1021,11 @@ private fun SectionChevronHeader(title: String, onClick: (() -> Unit)?) {
 }
 
 @Composable
-private fun SquareMediaCard(
-    title: String,
-    subtitle: String,
-    artUri: android.net.Uri?,
-    onClick: () -> Unit
-) {
+private fun SquareMediaCard(title: String, subtitle: String, artUri: android.net.Uri?, onClick: () -> Unit) {
     val theme = LocalAquaColors.current
-    Column(
-        modifier = Modifier
-            .width(142.dp)
-            .bounceClick(1.04f, onClick)
-    ) {
+    Column(modifier = Modifier.width(142.dp).bounceClick(1.04f, onClick)) {
         Box(
-            modifier = Modifier
-                .size(142.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(theme.cardFallback),
+            modifier = Modifier.size(142.dp).clip(RoundedCornerShape(18.dp)).background(theme.cardFallback),
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Rounded.Album, null, tint = theme.textSecondary, modifier = Modifier.size(40.dp))
@@ -1003,7 +1068,6 @@ private fun LibraryTabPage(
             )
         }
 
-        // Pinned row: Favourite Songs + pinned albums/folders
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
@@ -1015,10 +1079,7 @@ private fun LibraryTabPage(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
-                            modifier = Modifier
-                                .size(116.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color(0xFFF5F5F7)),
+                            modifier = Modifier.size(116.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFFF5F5F7)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Rounded.Star, null, tint = AppleRed, modifier = Modifier.size(56.dp))
@@ -1046,18 +1107,10 @@ private fun LibraryTabPage(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
-                            modifier = Modifier
-                                .size(116.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(theme.cardFallback),
+                            modifier = Modifier.size(116.dp).clip(RoundedCornerShape(18.dp)).background(theme.cardFallback),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                if (pin.type == "FOLDER") Icons.Rounded.Folder else Icons.Rounded.Album,
-                                null,
-                                tint = theme.textSecondary,
-                                modifier = Modifier.size(44.dp)
-                            )
+                            Icon(if (pin.type == "FOLDER") Icons.Rounded.Folder else Icons.Rounded.Album, null, tint = theme.textSecondary, modifier = Modifier.size(44.dp))
                             if (art != null) {
                                 AsyncImage(model = art, contentDescription = pin.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             }
@@ -1100,9 +1153,8 @@ private fun LibraryTabPage(
             }
         }
 
-        // Apple Music category rows
         item {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Column(Modifier.fillMaxWidth()) {
                 LibraryCategoryRow(Icons.AutoMirrored.Rounded.QueueMusic, "Плейлисты") { onOpenSubPage(LibrarySubPage.PLAYLISTS) }
                 HorizontalDivider(Modifier.padding(start = 62.dp, end = 20.dp), color = dividerColor)
@@ -1117,7 +1169,6 @@ private fun LibraryTabPage(
             }
         }
 
-        // Recently Added / Albums 2-column grid
         if (albumEntries.isNotEmpty()) {
             item {
                 Text(
@@ -1125,25 +1176,18 @@ private fun LibraryTabPage(
                     fontSize = 21.sp,
                     fontWeight = FontWeight.Bold,
                     color = theme.textPrimary,
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 14.dp)
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp)
                 )
             }
-            val rows = albumEntries.chunked(2)
-            items(rows) { pair ->
+            items(albumEntries.chunked(2)) { pair ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 7.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     pair.forEach { (album, tracks) ->
-                        Column(
-                            modifier = Modifier.weight(1f).bounceClick(1.03f) { onOpenGroup(album, tracks) }
-                        ) {
+                        Column(modifier = Modifier.weight(1f).bounceClick(1.03f) { onOpenGroup(album, tracks) }) {
                             Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(theme.cardFallback),
+                                modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(theme.cardFallback),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(Icons.Rounded.Album, null, tint = theme.textSecondary, modifier = Modifier.size(44.dp))
@@ -1176,10 +1220,10 @@ private fun LibraryCategoryRow(icon: ImageVector, label: String, onClick: () -> 
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, tint = theme.textPrimary, modifier = Modifier.size(26.dp))
+        Icon(icon, null, tint = theme.textPrimary, modifier = Modifier.size(25.dp))
         Spacer(Modifier.width(16.dp))
-        Text(label, fontSize = 19.sp, fontWeight = FontWeight.Normal, color = theme.textPrimary, modifier = Modifier.weight(1f))
-        Icon(Icons.Rounded.ChevronRight, null, tint = theme.textSecondary.copy(alpha = 0.6f), modifier = Modifier.size(22.dp))
+        Text(label, fontSize = 18.sp, fontWeight = FontWeight.Normal, color = theme.textPrimary, modifier = Modifier.weight(1f))
+        Icon(Icons.Rounded.ChevronRight, null, tint = theme.textSecondary.copy(alpha = 0.6f), modifier = Modifier.size(21.dp))
     }
 }
 
@@ -1225,32 +1269,20 @@ private fun PinItemsDialog(
                         items(albums) { album ->
                             val pinned = state.pinnedItems.any { it.type == "ALBUM" && it.key == album }
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onToggleAlbum(album) }
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onToggleAlbum(album) }.padding(horizontal = 10.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Rounded.Album, null, tint = theme.textSecondary, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Text(album, color = theme.textPrimary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Icon(
-                                    if (pinned) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                    null,
-                                    tint = if (pinned) theme.accent else theme.textSecondary
-                                )
+                                Icon(if (pinned) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, tint = if (pinned) theme.accent else theme.textSecondary)
                             }
                         }
                     } else {
                         items(state.folders, key = { it.path }) { folder ->
                             val pinned = state.pinnedItems.any { it.type == "FOLDER" && it.key == folder.path }
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onToggleFolder(folder) }
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onToggleFolder(folder) }.padding(horizontal = 10.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Rounded.Folder, null, tint = theme.textSecondary, modifier = Modifier.size(20.dp))
@@ -1259,11 +1291,7 @@ private fun PinItemsDialog(
                                     Text(folder.name, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("${folder.tracks.size} треков", color = theme.textSecondary, fontSize = 11.sp)
                                 }
-                                Icon(
-                                    if (pinned) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                    null,
-                                    tint = if (pinned) theme.accent else theme.textSecondary
-                                )
+                                Icon(if (pinned) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, tint = if (pinned) theme.accent else theme.textSecondary)
                             }
                         }
                     }
@@ -1271,9 +1299,73 @@ private fun PinItemsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Готово", color = theme.textPrimary, fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = onDismiss) { Text("Готово", color = theme.textPrimary, fontWeight = FontWeight.SemiBold) }
+        }
+    )
+}
+
+@Composable
+private fun CreatePlaylistDialog(
+    folders: List<FolderInfo>,
+    onDismiss: () -> Unit,
+    onCreateEmpty: (String) -> Unit,
+    onCreateFromFolder: (String, FolderInfo) -> Unit
+) {
+    val theme = LocalAquaColors.current
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = if (theme.isDark) Color(0xFF1C1C1E) else Color.White,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Новый плейлист", color = theme.textPrimary, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Название плейлиста") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (folders.isNotEmpty()) {
+                    Text("Или добавить папку целиком:", fontSize = 12.sp, color = theme.textSecondary, fontWeight = FontWeight.Medium)
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(folders, key = { it.path }) { folder ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        val plName = name.trim().ifBlank { folder.name }
+                                        onCreateFromFolder(plName, folder)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Folder, null, tint = theme.accent, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(folder.name, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${folder.tracks.size} треков", color = theme.textSecondary, fontSize = 11.sp)
+                                }
+                                Icon(Icons.Rounded.Add, null, tint = theme.textSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
             }
+        },
+        confirmButton = {
+            Button(
+                enabled = name.isNotBlank(),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = theme.accent),
+                onClick = { onCreateEmpty(name) }
+            ) { Text("Создать", color = theme.onAccent) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена", color = theme.textSecondary) }
         }
     )
 }
@@ -1288,10 +1380,7 @@ private fun QueueTabPage(
     onToggleFavorite: (Long) -> Unit
 ) {
     val theme = LocalAquaColors.current
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = bottomPadding)
-    ) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding)) {
         item {
             TopBarHeader("Очередь", hazeState, onOpenMenu)
             Text(
@@ -1302,20 +1391,10 @@ private fun QueueTabPage(
             )
         }
         if (state.queueTracks.isEmpty()) {
-            item {
-                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
-                    Text("Очередь пуста", color = theme.textSecondary)
-                }
-            }
+            item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { Text("Очередь пуста", color = theme.textSecondary) } }
         } else {
             items(state.queueTracks, key = { "q_${it.id}" }) { track ->
-                TrackRowItem(
-                    track = track,
-                    active = state.currentTrack?.id == track.id,
-                    fav = track.id in state.favoriteIds,
-                    onClick = { onTrackClick(track) },
-                    onToggleFavorite = { onToggleFavorite(track.id) }
-                )
+                TrackRowItem(track, state.currentTrack?.id == track.id, track.id in state.favoriteIds, { onTrackClick(track) }, { onToggleFavorite(track.id) })
             }
         }
     }
@@ -1334,29 +1413,36 @@ private fun SearchTabPage(
     onOpenSubPage: (LibrarySubPage) -> Unit
 ) {
     val theme = LocalAquaColors.current
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     val q = state.searchQuery.trim()
+
+    // Automatically open keyboard when entering Search tab
+    LaunchedEffect(Unit) {
+        delay(90)
+        runCatching {
+            focusRequester.requestFocus()
+            keyboard?.show()
+        }
+    }
+
     val filteredTracks = remember(state.allTracks, q) {
         if (q.isEmpty()) emptyList()
-        else state.allTracks.filter {
-            it.title.contains(q, true) || it.artist.contains(q, true) || it.album.contains(q, true)
-        }
+        else state.allTracks.filter { it.title.contains(q, true) || it.artist.contains(q, true) || it.album.contains(q, true) }
     }
     val filteredAlbums = remember(state.albums, q) {
         if (q.isEmpty()) emptyList()
         else state.albums.entries.filter { it.key.contains(q, true) }.take(6)
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = bottomPadding)
-    ) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding)) {
         item {
             TopBarHeader("Поиск", hazeState, onOpenMenu)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 6.dp)
-                    .height(48.dp)
+                    .height(46.dp)
                     .clip(CircleShape)
                     .background(if (theme.isDark) Color(0xFF1C1C1E) else Color.White)
                     .border(1.dp, if (theme.isDark) Color.White.copy(0.10f) else Color.Black.copy(0.08f), CircleShape)
@@ -1376,7 +1462,7 @@ private fun SearchTabPage(
                             singleLine = true,
                             textStyle = TextStyle(color = theme.textPrimary, fontSize = 15.sp),
                             cursorBrush = SolidColor(theme.accent),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
                         )
                     }
                     if (state.searchQuery.isNotEmpty()) {
@@ -1391,82 +1477,38 @@ private fun SearchTabPage(
 
         if (q.isEmpty()) {
             item {
-                Text(
-                    "Обзор",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = theme.textPrimary,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
-                )
-                Column(
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                Text("Обзор", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        BrowseTile("Артисты", Icons.Rounded.Person, Color(0xFF3A3A8C), Modifier.weight(1f)) {
-                            onOpenSubPage(LibrarySubPage.ARTISTS)
-                        }
-                        BrowseTile("Альбомы", Icons.Rounded.Album, Color(0xFF7D2E5E), Modifier.weight(1f)) {
-                            onOpenSubPage(LibrarySubPage.ALBUMS)
-                        }
+                        BrowseTile("Артисты", Icons.Rounded.Person, Color(0xFF3A3A8C), Modifier.weight(1f)) { onOpenSubPage(LibrarySubPage.ARTISTS) }
+                        BrowseTile("Альбомы", Icons.Rounded.Album, Color(0xFF7D2E5E), Modifier.weight(1f)) { onOpenSubPage(LibrarySubPage.ALBUMS) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        BrowseTile("Плейлисты", Icons.AutoMirrored.Rounded.QueueMusic, Color(0xFF1F6E5C), Modifier.weight(1f)) {
-                            onOpenSubPage(LibrarySubPage.PLAYLISTS)
-                        }
-                        BrowseTile("Папки", Icons.Rounded.FolderOpen, Color(0xFF8C5327), Modifier.weight(1f)) {
-                            onOpenSubPage(LibrarySubPage.EXPLORER)
-                        }
+                        BrowseTile("Плейлисты", Icons.AutoMirrored.Rounded.QueueMusic, Color(0xFF1F6E5C), Modifier.weight(1f)) { onOpenSubPage(LibrarySubPage.PLAYLISTS) }
+                        BrowseTile("Папки", Icons.Rounded.FolderOpen, Color(0xFF8C5327), Modifier.weight(1f)) { onOpenSubPage(LibrarySubPage.EXPLORER) }
                     }
                 }
             }
         } else {
             if (filteredAlbums.isNotEmpty()) {
                 item {
-                    Text(
-                        "Альбомы",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = theme.textPrimary,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                    Text("Альбомы", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(filteredAlbums, key = { "s_alb_${it.key}" }) { (album, tracks) ->
-                            SquareMediaCard(album, tracks.firstOrNull()?.artist.orEmpty(), tracks.firstOrNull()?.albumArtUri) {
-                                onOpenGroup(album, tracks)
-                            }
+                            SquareMediaCard(album, tracks.firstOrNull()?.artist.orEmpty(), tracks.firstOrNull()?.albumArtUri) { onOpenGroup(album, tracks) }
                         }
                     }
                 }
             }
             if (filteredTracks.isNotEmpty()) {
                 item {
-                    Text(
-                        "Треки",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = theme.textPrimary,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                    )
+                    Text("Треки", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                 }
                 items(filteredTracks, key = { "s_${it.id}" }) { track ->
-                    TrackRowItem(
-                        track = track,
-                        active = state.currentTrack?.id == track.id,
-                        fav = track.id in state.favoriteIds,
-                        onClick = { onTrackClick(track) },
-                        onToggleFavorite = { onToggleFavorite(track.id) }
-                    )
+                    TrackRowItem(track, state.currentTrack?.id == track.id, track.id in state.favoriteIds, { onTrackClick(track) }, { onToggleFavorite(track.id) })
                 }
             } else if (filteredAlbums.isEmpty()) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
-                        Text("Ничего не найдено", color = theme.textSecondary)
-                    }
-                }
+                item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { Text("Ничего не найдено", color = theme.textSecondary) } }
             }
         }
     }
@@ -1476,40 +1518,25 @@ private fun SearchTabPage(
 private fun BrowseTile(title: String, icon: ImageVector, color: Color, modifier: Modifier, onClick: () -> Unit) {
     Box(
         modifier = modifier
-            .height(92.dp)
+            .height(90.dp)
             .clip(RoundedCornerShape(22.dp))
             .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.72f))))
             .bounceClick(1.03f, onClick)
             .padding(14.dp)
     ) {
-        Icon(icon, null, tint = Color.White.copy(alpha = 0.35f), modifier = Modifier.size(44.dp).align(Alignment.TopEnd))
+        Icon(icon, null, tint = Color.White.copy(alpha = 0.35f), modifier = Modifier.size(42.dp).align(Alignment.TopEnd))
         Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.align(Alignment.BottomStart))
     }
 }
 
 @Composable
-private fun TrackRowItem(
-    track: Track,
-    active: Boolean,
-    fav: Boolean,
-    onClick: () -> Unit,
-    onToggleFavorite: () -> Unit
-) {
+private fun TrackRowItem(track: Track, active: Boolean, fav: Boolean, onClick: () -> Unit, onToggleFavorite: () -> Unit) {
     val theme = LocalAquaColors.current
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .bounceClick(1.02f, onClick)
-            .padding(horizontal = 20.dp, vertical = 9.dp),
+        modifier = Modifier.fillMaxWidth().bounceClick(1.02f, onClick).padding(horizontal = 20.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(50.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(theme.cardFallback),
-            contentAlignment = Alignment.Center
-        ) {
+        Box(modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(theme.cardFallback), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
             AsyncImage(model = track.albumArtUri, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (active) {
@@ -1518,31 +1545,13 @@ private fun TrackRowItem(
                 }
             }
         }
-        Spacer(Modifier.width(13.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                track.title,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
-                color = if (active) theme.accent else theme.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                "${track.artist} • ${formatDuration(track.durationMs)}",
-                fontSize = 13.sp,
-                color = theme.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Text(track.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = if (active) theme.accent else theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${track.artist} • ${formatDuration(track.durationMs)}", fontSize = 12.sp, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         IconButton(onClick = onToggleFavorite) {
-            Icon(
-                if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                null,
-                tint = if (fav) AppleRed else theme.textSecondary.copy(0.45f),
-                modifier = Modifier.size(20.dp)
-            )
+            Icon(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, null, tint = if (fav) AppleRed else theme.textSecondary.copy(0.45f), modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -1550,7 +1559,7 @@ private fun TrackRowItem(
 @Composable
 private fun BackHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null) {
     val theme = LocalAquaColors.current
-    Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
+    Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
         if (onBack != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1560,7 +1569,7 @@ private fun BackHeader(title: String, subtitle: String? = null, onBack: (() -> U
                 Spacer(Modifier.width(4.dp))
                 Text("Назад", color = theme.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
         }
         Text(title, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary, letterSpacing = (-0.6).sp)
         if (subtitle != null) Text(subtitle, fontSize = 14.sp, color = theme.textSecondary)
@@ -1580,61 +1589,143 @@ private fun TrackListPage(
     onToggleFavorite: (Long) -> Unit
 ) {
     val theme = LocalAquaColors.current
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding)) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding)) {
         item { BackHeader(title, subtitle, onBack) }
         if (tracks.isEmpty()) {
             item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { Text("Треки не найдены", color = theme.textSecondary) } }
         } else {
             items(tracks, key = { it.id }) { track ->
-                TrackRowItem(
-                    track = track,
-                    active = currentId == track.id,
-                    fav = track.id in favoriteIds,
-                    onClick = { onTrackClick(track) },
-                    onToggleFavorite = { onToggleFavorite(track.id) }
-                )
+                TrackRowItem(track, currentId == track.id, track.id in favoriteIds, { onTrackClick(track) }, { onToggleFavorite(track.id) })
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlaylistsPage(
     state: PlayerUiState,
+    hazeState: HazeState,
     bottomPadding: Dp,
     onBack: () -> Unit,
+    onCreateClick: () -> Unit,
     onOpenGroup: (String, List<Track>) -> Unit,
     onDeletePlaylist: (String) -> Unit
 ) {
-    val favTracks = state.allTracks.filter { it.id in state.favoriteIds }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding)) {
-        item { BackHeader("Плейлисты", onBack = onBack) }
-        item {
-            PlaylistCard("Все треки", "${state.allTracks.size} треков", Icons.Rounded.LibraryMusic) { onOpenGroup("Все треки", state.allTracks) }
-            PlaylistCard("Избранное", "${favTracks.size} треков", Icons.Rounded.Star) { onOpenGroup("Избранное", favTracks) }
+    val theme = LocalAquaColors.current
+    val favTracks = remember(state.allTracks, state.favoriteIds) { state.allTracks.filter { it.id in state.favoriteIds } }
+    var deleteTarget by remember { mutableStateOf<Playlist?>(null) }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clip(CircleShape).bounceClick(1.06f, onBack).padding(vertical = 2.dp)
+                ) {
+                    Icon(Icons.Rounded.ArrowBackIosNew, null, tint = theme.accent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Назад", color = theme.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text("Плейлисты", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = theme.textPrimary, letterSpacing = (-0.6).sp)
+            }
+            LiquidGlassSurface(
+                hazeState = hazeState,
+                shape = CircleShape,
+                modifier = Modifier.size(38.dp).bounceClick(1.08f, onCreateClick)
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Add, "Создать плейлист", tint = theme.textPrimary, modifier = Modifier.size(22.dp))
+                }
+            }
         }
-        items(state.playlists, key = { it.id }) { pl ->
-            val tracks = state.allTracks.filter { it.id in pl.trackIds }
-            PlaylistCard(pl.name, "${tracks.size} треков", Icons.AutoMirrored.Rounded.QueueMusic, onDelete = { onDeletePlaylist(pl.id) }) { onOpenGroup(pl.name, tracks) }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = bottomPadding),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                Column(Modifier.bounceClick(1.03f) { onOpenGroup("Избранное", favTracks) }) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(20.dp)).background(Color(0xFFF5F5F7)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Star, null, tint = AppleRed, modifier = Modifier.size(64.dp))
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text("Избранное", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${favTracks.size} треков", fontSize = 12.sp, color = theme.textSecondary)
+                }
+            }
+
+            items(state.playlists, key = { it.id }) { pl ->
+                val tracks = remember(state.allTracks, pl.trackIds) { state.allTracks.filter { it.id in pl.trackIds } }
+                val coverUris = remember(tracks) { tracks.mapNotNull { it.albumArtUri }.distinct().take(4) }
+
+                Column(
+                    modifier = Modifier.combinedClickable(
+                        onClick = { onOpenGroup(pl.name, tracks) },
+                        onLongClick = { deleteTarget = pl }
+                    )
+                ) {
+                    PlaylistCollageCover(coverUris)
+                    Spacer(Modifier.height(6.dp))
+                    Text(pl.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${tracks.size} треков", fontSize = 12.sp, color = theme.textSecondary)
+                }
+            }
         }
+    }
+
+    deleteTarget?.let { pl ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = if (theme.isDark) Color(0xFF1C1C1E) else Color.White,
+            shape = RoundedCornerShape(26.dp),
+            title = { Text("Удалить «${pl.name}»?", color = theme.textPrimary) },
+            confirmButton = {
+                TextButton(onClick = { onDeletePlaylist(pl.id); deleteTarget = null }) {
+                    Text("Удалить", color = AppleRed, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("Отмена", color = theme.textSecondary) }
+            }
+        )
     }
 }
 
 @Composable
-private fun PlaylistCard(title: String, subtitle: String, icon: ImageVector, onDelete: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun PlaylistCollageCover(uris: List<android.net.Uri?>) {
     val theme = LocalAquaColors.current
-    GlassCard(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).bounceClick(1.03f, onClick),
-        shape = RoundedCornerShape(24.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(20.dp))
+            .background(theme.cardFallback),
+        contentAlignment = Alignment.Center
     ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = theme.accent, modifier = Modifier.size(28.dp))
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = theme.textPrimary)
-                Text(subtitle, fontSize = 13.sp, color = theme.textSecondary)
+        when {
+            uris.isEmpty() -> Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = theme.textSecondary, modifier = Modifier.size(48.dp))
+            uris.size < 4 -> AsyncImage(model = uris.first(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            else -> Column(Modifier.fillMaxSize()) {
+                Row(Modifier.weight(1f)) {
+                    AsyncImage(model = uris[0], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                    AsyncImage(model = uris[1], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                }
+                Row(Modifier.weight(1f)) {
+                    AsyncImage(model = uris[2], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                    AsyncImage(model = uris[3], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                }
             }
-            if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, null, tint = theme.textSecondary) }
         }
     }
 }
@@ -1643,7 +1734,7 @@ private fun PlaylistCard(title: String, subtitle: String, icon: ImageVector, onD
 private fun GroupListPage(title: String, groups: Map<String, List<Track>>, bottomPadding: Dp, onBack: () -> Unit, onOpenGroup: (String, List<Track>) -> Unit) {
     val theme = LocalAquaColors.current
     val keys = groups.keys.toList()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding)) {
         item { BackHeader(title, onBack = onBack) }
         items(keys) { key ->
             val list = groups[key].orEmpty()
@@ -1694,7 +1785,7 @@ private fun AlbumsGridPage(albums: Map<String, List<Track>>, bottomPadding: Dp, 
 @Composable
 private fun ExplorerPage(folders: List<FolderInfo>, bottomPadding: Dp, onBack: () -> Unit, onOpenFolder: (FolderInfo) -> Unit, onAddToPlaylist: (FolderInfo) -> Unit) {
     val theme = LocalAquaColors.current
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding)) {
         item { BackHeader("Папки", "Выберите папку для прослушивания или добавления в плейлист", onBack) }
         items(folders, key = { it.path }) { folder ->
             GlassCard(
@@ -1727,10 +1818,7 @@ private fun SettingsPage(
     val theme = LocalAquaColors.current
     val dividerColor = if (theme.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f)
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding)
-    ) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding)) {
         item { BackHeader("Настройки", onBack = onBack) }
 
         item {
@@ -1747,14 +1835,22 @@ private fun SettingsPage(
                     HorizontalDivider(Modifier.padding(start = 52.dp), color = dividerColor)
                     AppleMenuRow(
                         icon = Icons.Rounded.BlurOn,
-                        title = "Поверхности",
-                        options = listOf(
-                            GlassLevel.TRANSPARENT to "Прозрачный",
-                            GlassLevel.STANDARD to "Стандартный",
-                            GlassLevel.FROSTED to "Матовый"
-                        ),
-                        selected = settings.glassLevel,
-                        onSelect = { level -> onUpdateSettings { it.copy(glassLevel = level) } }
+                        title = "Стиль поверхностей",
+                        options = GlassStyleMode.entries.map { it to it.label },
+                        selected = settings.glassMode,
+                        onSelect = { mode -> onUpdateSettings { it.copy(glassMode = mode) } }
+                    )
+                    HorizontalDivider(Modifier.padding(start = 52.dp), color = dividerColor)
+                    AppleMenuRow(
+                        icon = Icons.Rounded.Opacity,
+                        title = if (settings.glassMode == GlassStyleMode.BLUR) "Сила размытия" else "Прозрачность",
+                        options = if (settings.glassMode == GlassStyleMode.BLUR) {
+                            listOf(GlassIntensity.LOW to "Лёгкое", GlassIntensity.HIGH to "Сильное")
+                        } else {
+                            listOf(GlassIntensity.HIGH to "Прозрачный", GlassIntensity.LOW to "Плотнее")
+                        },
+                        selected = settings.glassIntensity,
+                        onSelect = { intensity -> onUpdateSettings { it.copy(glassIntensity = intensity) } }
                     )
                     HorizontalDivider(Modifier.padding(start = 52.dp), color = dividerColor)
                     AppleMenuRow(
@@ -1789,7 +1885,7 @@ private fun SettingsPage(
                     SettingsToggleRow(
                         icon = Icons.Rounded.HighQuality,
                         title = "Бейдж формата",
-                        subtitle = "Показывать FLAC / Lossless / WAV в плеере",
+                        subtitle = "Показывать Hi-Res / Lossless / MP3 под ползунком",
                         checked = settings.showFormatBadge,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(showFormatBadge = v) } }
                     )
@@ -1849,30 +1945,18 @@ private fun SettingsSectionHeader(text: String) {
 }
 
 @Composable
-private fun <T> AppleMenuRow(
-    icon: ImageVector,
-    title: String,
-    options: List<Pair<T, String>>,
-    selected: T,
-    onSelect: (T) -> Unit
-) {
+private fun <T> AppleMenuRow(icon: ImageVector, title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     val theme = LocalAquaColors.current
     var expanded by remember { mutableStateOf(false) }
     val selectedLabel = options.find { it.first == selected }?.second.orEmpty()
 
     Box(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .bounceClick(1.02f) { expanded = true }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth().bounceClick(1.02f) { expanded = true }.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (theme.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.07f)),
+                modifier = Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(if (theme.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.07f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(icon, null, tint = theme.textPrimary, modifier = Modifier.size(18.dp))
@@ -1896,9 +1980,7 @@ private fun <T> AppleMenuRow(
                 val isSelected = value == selected
                 DropdownMenuItem(
                     text = { Text(label, color = theme.textPrimary, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal) },
-                    trailingIcon = if (isSelected) {
-                        { Icon(Icons.Rounded.Check, null, tint = theme.textPrimary, modifier = Modifier.size(18.dp)) }
-                    } else null,
+                    trailingIcon = if (isSelected) { { Icon(Icons.Rounded.Check, null, tint = theme.textPrimary, modifier = Modifier.size(18.dp)) } } else null,
                     onClick = { onSelect(value); expanded = false }
                 )
             }
@@ -1907,23 +1989,11 @@ private fun <T> AppleMenuRow(
 }
 
 @Composable
-private fun SettingsToggleRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
+private fun SettingsToggleRow(icon: ImageVector, title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val theme = LocalAquaColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (theme.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.07f)),
+            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(if (theme.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.07f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, null, tint = theme.textPrimary, modifier = Modifier.size(17.dp))
