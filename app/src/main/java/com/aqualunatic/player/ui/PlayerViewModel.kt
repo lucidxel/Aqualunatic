@@ -30,10 +30,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
-enum class GlassLevel(val label: String) {
-    TRANSPARENT("Прозрачный"),
-    STANDARD("Стандартный"),
-    FROSTED("Матовый")
+enum class GlassStyleMode(val label: String) {
+    BLUR("Матовый (Blur)"),
+    LIQUID_GLASS("Liquid Glass")
+}
+
+enum class GlassIntensity(val label: String) {
+    LOW("Лёгкий / Плотный"),
+    HIGH("Сильный / Прозрачный")
 }
 
 enum class NowPlayingStyle(val label: String) {
@@ -57,7 +61,8 @@ data class PinnedItem(
 
 data class AppSettings(
     val isDarkTheme: Boolean = true,
-    val glassLevel: GlassLevel = GlassLevel.TRANSPARENT,
+    val glassMode: GlassStyleMode = GlassStyleMode.BLUR,
+    val glassIntensity: GlassIntensity = GlassIntensity.LOW,
     val nowPlayingStyle: NowPlayingStyle = NowPlayingStyle.NEW,
     val swipeGestures: Boolean = false,
     val showVolumeSlider: Boolean = false,
@@ -197,7 +202,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                 }
-                delay(250)
+                delay(200)
             }
         }
     }
@@ -313,6 +318,23 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun createEmptyPlaylist(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        _uiState.update { state ->
+            if (state.playlists.any { it.name.equals(trimmed, ignoreCase = true) }) state
+            else {
+                val updated = state.playlists + Playlist(
+                    id = System.currentTimeMillis().toString(),
+                    name = trimmed,
+                    trackIds = emptyList()
+                )
+                savePlaylists(updated)
+                state.copy(playlists = updated)
+            }
+        }
+    }
+
     fun addTracksToPlaylist(playlistName: String, tracks: List<Track>) {
         if (playlistName.isBlank() || tracks.isEmpty()) return
         val ids = tracks.map { it.id }
@@ -343,7 +365,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val next = transform(state.settings)
             prefs.edit()
                 .putBoolean("dark_theme", next.isDarkTheme)
-                .putString("glass_level", next.glassLevel.name)
+                .putString("glass_mode", next.glassMode.name)
+                .putString("glass_intensity", next.glassIntensity.name)
                 .putString("np_style", next.nowPlayingStyle.name)
                 .putBoolean("swipe_gestures", next.swipeGestures)
                 .putBoolean("show_volume", next.showVolumeSlider)
@@ -460,9 +483,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadSettings() = AppSettings(
         isDarkTheme = prefs.getBoolean("dark_theme", true),
-        glassLevel = runCatching {
-            GlassLevel.valueOf(prefs.getString("glass_level", GlassLevel.TRANSPARENT.name)!!)
-        }.getOrDefault(GlassLevel.TRANSPARENT),
+        glassMode = runCatching {
+            GlassStyleMode.valueOf(prefs.getString("glass_mode", GlassStyleMode.BLUR.name)!!)
+        }.getOrDefault(GlassStyleMode.BLUR),
+        glassIntensity = runCatching {
+            GlassIntensity.valueOf(prefs.getString("glass_intensity", GlassIntensity.LOW.name)!!)
+        }.getOrDefault(GlassIntensity.LOW),
         nowPlayingStyle = runCatching {
             NowPlayingStyle.valueOf(prefs.getString("np_style", NowPlayingStyle.NEW.name)!!)
         }.getOrDefault(NowPlayingStyle.NEW),
