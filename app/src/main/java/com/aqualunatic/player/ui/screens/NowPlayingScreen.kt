@@ -6,8 +6,6 @@ import android.media.AudioManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -29,9 +27,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -39,11 +38,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
@@ -55,9 +56,14 @@ import com.aqualunatic.player.ui.PlayerUiState
 import com.aqualunatic.player.ui.components.LocalAquaColors
 import com.aqualunatic.player.ui.components.bounceClick
 import com.aqualunatic.player.ui.components.formatDuration
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+class ArtAnchor {
+    var rect: Rect = Rect.Zero
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,8 +72,10 @@ fun NowPlayingScreen(
     progressFlow: StateFlow<PlaybackProgress>,
     expandProgress: Animatable<Float, AnimationVector1D>,
     screenHeightPx: Float,
-    onCollapse: () -> Unit,
-    onExpand: () -> Unit,
+    miniArtAnchor: ArtAnchor,
+    isInteractive: Boolean,
+    onCollapse: (Float) -> Unit,
+    onExpand: (Float) -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -81,14 +89,17 @@ fun NowPlayingScreen(
     val track = state.currentTrack ?: return
     val theme = LocalAquaColors.current
     val context = LocalContext.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val targetArtAnchor = remember { ArtAnchor() }
+
     var dragH by remember { mutableFloatStateOf(0f) }
     var showTrackMenu by remember { mutableStateOf(false) }
     var showTrackInfo by remember { mutableStateOf(false) }
     var showPlaylistDialog by remember { mutableStateOf(false) }
 
-    val topColor by animateColorAsState(state.ambientColors.artworkTop, tween(650), label = "topColor")
-    val bottomColor by animateColorAsState(state.ambientColors.artworkBottom, tween(650), label = "bottomColor")
+    val topColor by animateColorAsState(state.ambientColors.artworkTop, tween(600), label = "topColor")
+    val bottomColor by animateColorAsState(state.ambientColors.artworkBottom, tween(600), label = "bottomColor")
     val lowerEndColor = lerp(bottomColor, Color(0xFF07070A), 0.28f)
 
     val isBright = bottomColor.luminance() > 0.56f
@@ -98,52 +109,61 @@ fun NowPlayingScreen(
     val isFav = track.id in state.favoriteIds
     val isClassic = state.settings.nowPlayingStyle == NowPlayingStyle.CLASSIC
 
-    val artworkPlayScale by animateFloatAsState(
-        targetValue = if (state.isPlaying) 1f else 0.87f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+    val artworkPlayScale = animateFloatAsState(
+        targetValue = if (state.isPlaying) 1f else 0.88f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 300f),
         label = "artworkPlayScale"
     )
-    val artworkShadow by animateDpAsState(
-        targetValue = if (state.isPlaying) 30.dp else 12.dp,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 260f),
-        label = "artworkShadow"
-    )
+
+    val miniCornerPx = remember(density) { with(density) { 10.dp.toPx() } }
+    val classicCornerPx = remember(density) { with(density) { 22.dp.toPx() } }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                val p = expandProgress.value.coerceIn(0f, 1f)
-                translationY = (1f - p) * screenHeightPx * 0.85f
-                alpha = (p * 3.2f).coerceIn(0f, 1f)
-            }
-            .background(
-                Brush.verticalGradient(
-                    0.0f to topColor,
-                    0.52f to bottomColor,
-                    1.0f to lowerEndColor
-                )
-            )
-            .pointerInput(screenHeightPx) {
-                val velocityTracker = VelocityTracker()
-                detectVerticalDragGestures(
-                    onDragStart = { velocityTracker.resetTracking() },
-                    onDragEnd = {
-                        val velY = velocityTracker.calculateVelocity().y
-                        if (velY > 420f || expandProgress.value < 0.80f) onCollapse() else onExpand()
-                    },
-                    onDragCancel = { onExpand() },
-                    onVerticalDrag = { change, amount ->
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        change.consume()
-                        scope.launch {
-                            val delta = amount / screenHeightPx.coerceAtLeast(1f)
-                            expandProgress.snapTo((expandProgress.value - delta).coerceIn(0f, 1f))
-                        }
+            .then(
+                if (isInteractive) {
+                    Modifier.pointerInput(screenHeightPx) {
+                        val velocityTracker = VelocityTracker()
+                        detectVerticalDragGestures(
+                            onDragStart = { velocityTracker.resetTracking() },
+                            onDragEnd = {
+                                val velY = velocityTracker.calculateVelocity().y
+                                val shouldClose = velY > 360f || (velY >= -360f && expandProgress.value < 0.80f)
+                                if (shouldClose) onCollapse(velY) else onExpand(velY)
+                            },
+                            onDragCancel = { onExpand(0f) },
+                            onVerticalDrag = { change, amount ->
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                change.consume()
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    val delta = amount / screenHeightPx.coerceAtLeast(1f)
+                                    expandProgress.snapTo((expandProgress.value - delta).coerceIn(0f, 1f))
+                                }
+                            }
+                        )
                     }
-                )
-            }
+                } else Modifier
+            )
     ) {
+        // Backdrop layer (GPU-only alpha + subtle rise)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val p = expandProgress.value.coerceIn(0f, 1f)
+                    alpha = (p * 1.45f).coerceIn(0f, 1f)
+                    translationY = (1f - p) * screenHeightPx * 0.14f
+                }
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to topColor,
+                        0.52f to bottomColor,
+                        1.0f to lowerEndColor
+                    )
+                )
+        )
+
         if (isClassic) {
             Column(
                 modifier = Modifier
@@ -153,48 +173,85 @@ fun NowPlayingScreen(
                     .padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Drag handle
                 Box(
                     modifier = Modifier
                         .padding(top = 12.dp, bottom = 26.dp)
-                        .width(44.dp)
+                        .graphicsLayer {
+                            val p = expandProgress.value.coerceIn(0f, 1f)
+                            alpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                        }
+                        .width(42.dp)
                         .height(5.dp)
                         .clip(CircleShape)
-                        .background(fgPrimary.copy(0.32f))
-                        .bounceClick(1.08f, onCollapse)
+                        .background(fgPrimary.copy(0.35f))
+                        .bounceClick(1.08f) { onCollapse(0f) }
                 )
 
-                val p = expandProgress.value.coerceIn(0f, 1f)
-                val morphCorner = lerp(120.dp, 22.dp, p)
+                // Static layout slot records target bounds for flying artwork
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
-                        .graphicsLayer {
-                            val dragScale = 0.24f + 0.76f * p
-                            val s = artworkPlayScale * dragScale
-                            scaleX = s
-                            scaleY = s
-                            translationY = (1f - p) * screenHeightPx * 0.36f
-                            translationX = -(1f - p) * 140f
-                        }
-                        .shadow(artworkShadow, RoundedCornerShape(morphCorner))
-                        .clip(RoundedCornerShape(morphCorner))
-                        .background(Color.Black.copy(0.2f))
-                        .pointerInput(track.id, state.settings.swipeGestures) {
-                            if (!state.settings.swipeGestures) return@pointerInput
-                            detectHorizontalDragGestures(
-                                onDragEnd = {
-                                    if (dragH < -75f) onNext() else if (dragH > 75f) onPrevious()
-                                    dragH = 0f
-                                },
-                                onDragCancel = { dragH = 0f },
-                                onHorizontalDrag = { _, amount -> dragH += amount }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
+                        .onGloballyPositioned { targetArtAnchor.rect = it.boundsInRoot() }
                 ) {
-                    Icon(Icons.Rounded.MusicNote, null, tint = fgSecondary, modifier = Modifier.size(84.dp))
-                    AsyncImage(model = track.albumArtUri, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val p = expandProgress.value.coerceIn(0f, 1f)
+                                val mini = miniArtAnchor.rect
+                                val target = targetArtAnchor.rect
+                                transformOrigin = TransformOrigin.Center
+                                if (target.width > 1f && target.height > 1f && mini.width > 1f && mini.height > 1f) {
+                                    val sx0 = (mini.width / target.width).coerceIn(0.05f, 1f)
+                                    val sy0 = (mini.height / target.height).coerceIn(0.05f, 1f)
+                                    val sx = sx0 + (1f - sx0) * p
+                                    val sy = sy0 + (1f - sy0) * p
+                                    val playS = 1f + (artworkPlayScale.value - 1f) * p
+                                    scaleX = sx * playS
+                                    scaleY = sy * playS
+                                    translationX = (mini.center.x - target.center.x) * (1f - p)
+                                    translationY = (mini.center.y - target.center.y) * (1f - p)
+                                    val avgScale = ((sx + sy) * 0.5f).coerceAtLeast(0.05f)
+                                    val startCorner = miniCornerPx / avgScale
+                                    val corner = (startCorner + (classicCornerPx - startCorner) * p).coerceAtLeast(0f)
+                                    shape = RoundedCornerShape(corner)
+                                    clip = true
+                                    shadowElevation = with(density) { (26f * p).dp.toPx() }
+                                    alpha = if (p > 0.001f) 1f else 0f
+                                } else {
+                                    translationY = (1f - p) * screenHeightPx * 0.4f
+                                    shape = RoundedCornerShape(classicCornerPx)
+                                    clip = true
+                                    alpha = p
+                                }
+                            }
+                            .background(Color.Black.copy(0.22f))
+                            .then(
+                                if (isInteractive && state.settings.swipeGestures) {
+                                    Modifier.pointerInput(track.id) {
+                                        detectHorizontalDragGestures(
+                                            onDragEnd = {
+                                                if (dragH < -75f) onNext() else if (dragH > 75f) onPrevious()
+                                                dragH = 0f
+                                            },
+                                            onDragCancel = { dragH = 0f },
+                                            onHorizontalDrag = { _, amount -> dragH += amount }
+                                        )
+                                    }
+                                } else Modifier
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.MusicNote, null, tint = fgSecondary, modifier = Modifier.size(84.dp))
+                        AsyncImage(
+                            model = track.albumArtUri,
+                            contentDescription = track.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(34.dp))
@@ -222,8 +279,15 @@ fun NowPlayingScreen(
                     onNext = onNext,
                     onToggleShuffle = onToggleShuffle,
                     onCycleRepeat = onCycleRepeat,
-                    onCollapse = onCollapse,
-                    modifier = Modifier.weight(1f).padding(bottom = 12.dp)
+                    onCollapse = { onCollapse(0f) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(bottom = 12.dp)
+                        .graphicsLayer {
+                            val p = expandProgress.value.coerceIn(0f, 1f)
+                            alpha = ((p - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                            translationY = (1f - p) * 110f
+                        }
                 )
             }
         } else {
@@ -233,59 +297,94 @@ fun NowPlayingScreen(
                     .navigationBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Static layout slot for full-bleed NEW artwork
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1.06f)
-                        .pointerInput(track.id, state.settings.swipeGestures) {
-                            if (!state.settings.swipeGestures) return@pointerInput
-                            detectHorizontalDragGestures(
-                                onDragEnd = {
-                                    if (dragH < -75f) onNext() else if (dragH > 75f) onPrevious()
-                                    dragH = 0f
-                                },
-                                onDragCancel = { dragH = 0f },
-                                onHorizontalDrag = { _, amount -> dragH += amount }
-                            )
-                        }
+                        .onGloballyPositioned { targetArtAnchor.rect = it.boundsInRoot() }
                 ) {
-                    val p = expandProgress.value.coerceIn(0f, 1f)
-                    val morphCorner = lerp(180.dp, 0.dp, p)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                val s = (0.28f + 0.72f * p) * (if (state.isPlaying) 1.0f else 0.97f)
-                                scaleX = s
-                                scaleY = s
-                                translationY = (1f - p) * screenHeightPx * 0.42f
-                                translationX = -(1f - p) * 140f
+                                val p = expandProgress.value.coerceIn(0f, 1f)
+                                val mini = miniArtAnchor.rect
+                                val target = targetArtAnchor.rect
+                                transformOrigin = TransformOrigin.Center
+                                if (target.width > 1f && target.height > 1f && mini.width > 1f && mini.height > 1f) {
+                                    val sx0 = (mini.width / target.width).coerceIn(0.05f, 1f)
+                                    val sy0 = (mini.height / target.height).coerceIn(0.05f, 1f)
+                                    val sx = sx0 + (1f - sx0) * p
+                                    val sy = sy0 + (1f - sy0) * p
+                                    scaleX = sx
+                                    scaleY = sy
+                                    translationX = (mini.center.x - target.center.x) * (1f - p)
+                                    translationY = (mini.center.y - target.center.y) * (1f - p)
+                                    val avgScale = ((sx + sy) * 0.5f).coerceAtLeast(0.05f)
+                                    val startCorner = miniCornerPx / avgScale
+                                    val corner = (startCorner * (1f - p)).coerceAtLeast(0f)
+                                    shape = RoundedCornerShape(corner)
+                                    clip = true
+                                    alpha = if (p > 0.001f) 1f else 0f
+                                } else {
+                                    translationY = (1f - p) * screenHeightPx * 0.4f
+                                    alpha = p
+                                }
                             }
-                            .clip(RoundedCornerShape(morphCorner)),
+                            .then(
+                                if (isInteractive && state.settings.swipeGestures) {
+                                    Modifier.pointerInput(track.id) {
+                                        detectHorizontalDragGestures(
+                                            onDragEnd = {
+                                                if (dragH < -75f) onNext() else if (dragH > 75f) onPrevious()
+                                                dragH = 0f
+                                            },
+                                            onDragCancel = { dragH = 0f },
+                                            onHorizontalDrag = { _, amount -> dragH += amount }
+                                        )
+                                    }
+                                } else Modifier
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Rounded.MusicNote, null, tint = fgSecondary, modifier = Modifier.size(88.dp))
-                        AsyncImage(model = track.albumArtUri, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        AsyncImage(
+                            model = track.albumArtUri,
+                            contentDescription = track.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
 
+                    // Bottom gradient blend over artwork
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(128.dp)
+                            .graphicsLayer {
+                                val p = expandProgress.value.coerceIn(0f, 1f)
+                                alpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                            }
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, bottomColor)))
+                    )
+
+                    // Top drag handle
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .statusBarsPadding()
                             .padding(top = 12.dp)
-                            .width(44.dp)
+                            .graphicsLayer {
+                                val p = expandProgress.value.coerceIn(0f, 1f)
+                                alpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                            }
+                            .width(42.dp)
                             .height(5.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(0.55f))
-                            .bounceClick(1.08f, onCollapse)
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(120.dp)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, bottomColor)))
+                            .bounceClick(1.08f) { onCollapse(0f) }
                     )
                 }
 
@@ -314,11 +413,16 @@ fun NowPlayingScreen(
                     onNext = onNext,
                     onToggleShuffle = onToggleShuffle,
                     onCycleRepeat = onCycleRepeat,
-                    onCollapse = onCollapse,
+                    onCollapse = { onCollapse(0f) },
                     modifier = Modifier
                         .weight(0.96f)
                         .padding(horizontal = 24.dp)
                         .padding(bottom = 14.dp)
+                        .graphicsLayer {
+                            val p = expandProgress.value.coerceIn(0f, 1f)
+                            alpha = ((p - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                            translationY = (1f - p) * 110f
+                        }
                 )
             }
         }
@@ -330,8 +434,8 @@ fun NowPlayingScreen(
             onDismissRequest = { showTrackMenu = false },
             sheetState = sheetState,
             containerColor = if (theme.isDark) Color(0xFF1C1C1E) else Color.White,
-            contentColor = fgPrimary,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+            contentColor = theme.textPrimary,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -345,38 +449,38 @@ fun NowPlayingScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
-                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(theme.cardFallback),
+                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(theme.cardFallback),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.MusicNote, null, tint = fgSecondary)
+                        Icon(Icons.Rounded.MusicNote, null, tint = theme.textSecondary)
                         AsyncImage(model = track.albumArtUri, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(track.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = fgPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${track.artist} • ${track.album}", fontSize = 13.sp, color = fgSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = theme.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${track.artist} • ${track.album}", fontSize = 13.sp, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
                 HorizontalDivider(color = if (theme.isDark) Color.White.copy(0.09f) else Color.Black.copy(0.08f))
                 Spacer(Modifier.height(6.dp))
 
-                TrackMenuRow(Icons.Rounded.Info, "Информация о треке", fgPrimary) {
+                TrackMenuRow(Icons.Rounded.Info, "Информация о треке", theme.textPrimary) {
                     showTrackMenu = false
                     showTrackInfo = true
                 }
-                TrackMenuRow(Icons.Rounded.Share, "Поделиться", fgPrimary) {
+                TrackMenuRow(Icons.Rounded.Share, "Поделиться", theme.textPrimary) {
                     showTrackMenu = false
                     shareTrack(context, track)
                 }
-                TrackMenuRow(Icons.Rounded.PlaylistAdd, "Добавить в плейлист", fgPrimary) {
+                TrackMenuRow(Icons.Rounded.PlaylistAdd, "Добавить в плейлист", theme.textPrimary) {
                     showTrackMenu = false
                     showPlaylistDialog = true
                 }
                 TrackMenuRow(
                     if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                     if (isFav) "Убрать из избранного" else "В избранное",
-                    fgPrimary
+                    theme.textPrimary
                 ) {
                     onToggleFavorite(track.id)
                     showTrackMenu = false
@@ -386,7 +490,7 @@ fun NowPlayingScreen(
                 HorizontalDivider(color = if (theme.isDark) Color.White.copy(0.09f) else Color.Black.copy(0.08f))
                 Spacer(Modifier.height(12.dp))
 
-                Text("Режим повтора", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fgSecondary, letterSpacing = 0.4.sp)
+                Text("Режим повтора", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = theme.textSecondary, letterSpacing = 0.4.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
@@ -398,10 +502,10 @@ fun NowPlayingScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(CircleShape)
                                 .background(
                                     if (active) theme.accent
-                                    else if (theme.isDark) Color.White.copy(0.08f) else Color.Black.copy(0.06f)
+                                    else if (theme.isDark) Color.White.copy(0.10f) else Color.Black.copy(0.07f)
                                 )
                                 .bounceClick(1.04f) {
                                     onSetRepeatMode(mode)
@@ -414,7 +518,7 @@ fun NowPlayingScreen(
                                 text = label,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = if (active) theme.onAccent else fgPrimary
+                                color = if (active) theme.onAccent else theme.textPrimary
                             )
                         }
                     }
@@ -431,25 +535,26 @@ fun NowPlayingScreen(
         AlertDialog(
             onDismissRequest = { showTrackInfo = false },
             containerColor = if (theme.isDark) Color(0xFF1C1C1E) else Color.White,
-            titleContentColor = fgPrimary,
-            textContentColor = fgSecondary,
+            titleContentColor = theme.textPrimary,
+            textContentColor = theme.textSecondary,
+            shape = RoundedCornerShape(26.dp),
             title = { Text("Информация о треке", fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InfoLine("Название", track.title, fgPrimary, fgSecondary)
-                    InfoLine("Исполнитель", track.artist, fgPrimary, fgSecondary)
-                    InfoLine("Альбом", track.album, fgPrimary, fgSecondary)
-                    InfoLine("Формат", qualityLabel, fgPrimary, fgSecondary)
-                    InfoLine("Битрейт", bitrateText, fgPrimary, fgSecondary)
-                    InfoLine("Длительность", formatDuration(track.durationMs), fgPrimary, fgSecondary)
-                    InfoLine("Размер", sizeMb, fgPrimary, fgSecondary)
-                    if (track.displayName.isNotBlank()) InfoLine("Файл", track.displayName, fgPrimary, fgSecondary)
-                    if (track.folderPath.isNotBlank()) InfoLine("Папка", track.folderPath, fgPrimary, fgSecondary)
+                    InfoLine("Название", track.title, theme.textPrimary, theme.textSecondary)
+                    InfoLine("Исполнитель", track.artist, theme.textPrimary, theme.textSecondary)
+                    InfoLine("Альбом", track.album, theme.textPrimary, theme.textSecondary)
+                    InfoLine("Формат", qualityLabel, theme.textPrimary, theme.textSecondary)
+                    InfoLine("Битрейт", bitrateText, theme.textPrimary, theme.textSecondary)
+                    InfoLine("Длительность", formatDuration(track.durationMs), theme.textPrimary, theme.textSecondary)
+                    InfoLine("Размер", sizeMb, theme.textPrimary, theme.textSecondary)
+                    if (track.displayName.isNotBlank()) InfoLine("Файл", track.displayName, theme.textPrimary, theme.textSecondary)
+                    if (track.folderPath.isNotBlank()) InfoLine("Папка", track.folderPath, theme.textPrimary, theme.textSecondary)
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showTrackInfo = false }) {
-                    Text("Закрыть", color = fgPrimary, fontWeight = FontWeight.SemiBold)
+                    Text("Закрыть", color = theme.textPrimary, fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -460,8 +565,9 @@ fun NowPlayingScreen(
         AlertDialog(
             onDismissRequest = { showPlaylistDialog = false },
             containerColor = if (theme.isDark) Color(0xFF1C1C1E) else Color.White,
-            titleContentColor = fgPrimary,
-            textContentColor = fgSecondary,
+            titleContentColor = theme.textPrimary,
+            textContentColor = theme.textSecondary,
+            shape = RoundedCornerShape(26.dp),
             title = { Text("Добавить в плейлист", fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -470,13 +576,14 @@ fun NowPlayingScreen(
                         onValueChange = { newName = it },
                         label = { Text("Новый плейлист") },
                         singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     state.playlists.forEach { pl ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     onAddToPlaylist(pl.name, listOf(track))
                                     showPlaylistDialog = false
@@ -484,9 +591,9 @@ fun NowPlayingScreen(
                                 .padding(vertical = 10.dp, horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = fgPrimary, modifier = Modifier.size(20.dp))
+                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = theme.textPrimary, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(10.dp))
-                            Text(pl.name, color = fgPrimary, fontSize = 15.sp)
+                            Text(pl.name, color = theme.textPrimary, fontSize = 15.sp)
                         }
                     }
                 }
@@ -498,11 +605,11 @@ fun NowPlayingScreen(
                         onAddToPlaylist(newName, listOf(track))
                         showPlaylistDialog = false
                     }
-                ) { Text("Создать", color = fgPrimary, fontWeight = FontWeight.SemiBold) }
+                ) { Text("Создать", color = theme.textPrimary, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { showPlaylistDialog = false }) {
-                    Text("Отмена", color = fgSecondary)
+                    Text("Отмена", color = theme.textSecondary)
                 }
             }
         )
@@ -526,7 +633,7 @@ private fun TrackMenuRow(icon: ImageVector, label: String, fgPrimary: Color, onC
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .bounceClick(1.03f, onClick)
             .padding(horizontal = 8.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -572,7 +679,6 @@ private fun ControlsBlock(
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val theme = LocalAquaColors.current
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.SpaceEvenly
@@ -619,10 +725,10 @@ private fun ControlsBlock(
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(CircleShape)
                         .background(if (isBright) Color.Black.copy(0.08f) else Color.White.copy(0.12f))
-                        .border(0.8.dp, if (isBright) Color.Black.copy(0.10f) else Color.White.copy(0.16f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .border(0.8.dp, if (isBright) Color.Black.copy(0.10f) else Color.White.copy(0.16f), CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
