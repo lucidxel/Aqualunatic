@@ -1,4 +1,3 @@
-```kotlin
 package com.aqualunatic.player
 
 import android.Manifest
@@ -222,4 +221,3 @@ private fun AqualunaticRoot(vm: PlayerViewModel) {
         }
     }
 }
-```
