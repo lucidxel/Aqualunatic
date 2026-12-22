@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -54,7 +55,7 @@ enum class LibrarySubPage {
 }
 
 data class PinnedItem(
-    val type: String, // "ALBUM" or "FOLDER"
+    val type: String,
     val key: String,
     val title: String
 )
@@ -128,6 +129,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
+    private var lastSeekAtMs: Long = 0L
+
+    private fun isEffectivelyPlaying(ctrl: MediaController): Boolean {
+        return ctrl.isPlaying || (ctrl.playWhenReady && ctrl.playbackState == Player.STATE_BUFFERING)
+    }
 
     init {
         val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
@@ -147,7 +153,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 val activeTrack = _uiState.value.allTracks.find { it.id == activeId }
                 _uiState.update { s ->
                     s.copy(
-                        isPlaying = ctrl.isPlaying,
+                        isPlaying = isEffectivelyPlaying(ctrl),
                         shuffleEnabled = if (ctrl.isPlaying || ctrl.currentMediaItem != null) ctrl.shuffleModeEnabled else savedShuffle,
                         repeatMode = if (ctrl.isPlaying || ctrl.currentMediaItem != null) ctrl.repeatMode else savedRepeat,
                         currentTrack = s.currentTrack ?: activeTrack
@@ -162,7 +168,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 ctrl.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        _uiState.update { it.copy(isPlaying = isPlaying) }
+                        _uiState.update { it.copy(isPlaying = isEffectivelyPlaying(ctrl)) }
+                    }
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        _uiState.update { it.copy(isPlaying = isEffectivelyPlaying(ctrl)) }
                     }
                     override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                         val id = item?.mediaId?.toLongOrNull()
@@ -193,7 +202,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             while (true) {
                 controller?.let { ctrl ->
-                    if (ctrl.isPlaying) {
+                    val sinceSeek = SystemClock.elapsedRealtime() - lastSeekAtMs
+                    if (ctrl.isPlaying && sinceSeek > 450L) {
                         val pos = ctrl.currentPosition.coerceAtLeast(0L)
                         val dur = ctrl.duration.coerceAtLeast(_uiState.value.currentTrack?.durationMs ?: 0L)
                         val prev = _progress.value
@@ -235,10 +245,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectTab(tab: AppTab) = _uiState.update {
-        it.copy(
-            activeTab = tab,
-            activeSubPage = LibrarySubPage.NONE
-        )
+        it.copy(activeTab = tab, activeSubPage = LibrarySubPage.NONE)
     }
 
     fun openSubPage(page: LibrarySubPage) = _uiState.update {
@@ -400,8 +407,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun next() { controller?.seekToNextMediaItem() }
     fun previous() { controller?.let { if (it.currentPosition > 3000) it.seekTo(0L) else it.seekToPreviousMediaItem() } }
     fun seekTo(ms: Long) {
-        controller?.seekTo(ms)
-        _progress.update { it.copy(positionMs = ms) }
+        lastSeekAtMs = SystemClock.elapsedRealtime()
+        _progress.update { it.copy(positionMs = ms.coerceAtLeast(0L)) }
+        controller?.seekTo(ms.coerceAtLeast(0L))
     }
     fun toggleShuffle() { controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
     fun cycleRepeat() {
@@ -539,7 +547,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun savePlaylists(list: List<Playlist>) {
         val serialized = list.joinToString(System.lineSeparator()) { p ->
-            "${p.id}|${p.name.replace("|", " ")}|${p.trackIds.joinToString(",")}"
+            "${p.id}|${p.name.replace("\vert{}", " ")}\vert{}${p.trackIds.joinToString(",")}"
         }
         prefs.edit().putString("playlists_v1", serialized).apply()
     }
