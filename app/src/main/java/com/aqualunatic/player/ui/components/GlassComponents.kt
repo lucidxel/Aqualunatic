@@ -1,4 +1,3 @@
-```kotlin
 package com.aqualunatic.player.ui.components
 
 import androidx.compose.animation.AnimatedContent
@@ -456,4 +455,3 @@ fun formatDuration(ms: Long): String {
     val sec = (ms / 1000).coerceAtLeast(0)
     return "%d:%02d".format(sec / 60, sec % 60)
 }
-```
